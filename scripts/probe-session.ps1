@@ -60,7 +60,10 @@ function Wait-Probe($probe) {
 function Read-Probe([string]$file) {
     if (-not (Test-Path $file)) { return @() }
     $lines = @()
-    foreach ($l in [System.IO.File]::ReadAllLines($file)) {
+    # Open with ReadWrite sharing: the probe may still be writing this file.
+    $fs = New-Object System.IO.FileStream($file, [System.IO.FileMode]::Open, [System.IO.FileAccess]::Read, [System.IO.FileShare]::ReadWrite)
+    try { $text = (New-Object System.IO.StreamReader($fs)).ReadToEnd() } finally { $fs.Dispose() }
+    foreach ($l in ($text -split "`r?`n")) {
         if (-not $l) { continue }
         try { $lines += ($l | ConvertFrom-Json) } catch { }   # a half-written last line is fine to skip
     }

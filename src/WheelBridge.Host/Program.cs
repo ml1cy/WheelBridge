@@ -150,7 +150,8 @@ static int RunProbe(Options opts)
     {
         output = opts.ProbeOut == null
             ? Console.Out
-            : new StreamWriter(opts.ProbeOut, append: false) { AutoFlush = true };
+            // Let other programs read the file while the probe is still writing it (Windows locks it otherwise).
+            : new StreamWriter(new FileStream(opts.ProbeOut, FileMode.Create, FileAccess.Write, FileShare.ReadWrite | FileShare.Delete)) { AutoFlush = true };
     }
     catch (Exception ex)
     {
