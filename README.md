@@ -66,11 +66,15 @@ WheelBridge.exe --probe --seconds 20 --out probe.jsonl
 
 Options: `--hz <n>` (30..1000, default 500), `--seconds <n>` (default: until Ctrl+C), `--out <file>`.
 
+**Guided session:** `scripts\probe-session.ps1` runs the probe through every measurement the project needs (centre,
+full lock both ways, each pedal floored, each button, input while a game has focus, timing). It asks for one action
+at a time, takes about 5 minutes, and writes a folder of probe files plus a `report.md` summary.
+
 ### Report your wheel
 
 Any wheel Windows lists as a racing wheel should work, not just the 458 Spider. If you have a different Xbox wheel,
-run the probe for 30 seconds while you turn fully left and right, press each pedal all the way, and press every
-button once. Then open an issue with the `probe.jsonl` file and your wheel's model name. It contains no personal data,
+run `scripts\probe-session.ps1` (or the probe for 30 seconds while you turn fully left and right, press each pedal
+all the way, and press every button once). Then open an issue with the output and your wheel's model name. It contains no personal data,
 only what the wheel reports.
 
 ## Limits
@@ -108,7 +112,7 @@ Flags: `--open`, `--port <n>`, `--config <path>`, `--simulate` (fake wheel), `--
 | `src/WheelBridge.Core` | Platform-neutral engine: config, calibration maths, button mapping, polling loop, probe. No dependencies. |
 | `src/WheelBridge.Host` | The background process: HTTP API and settings page (`ui/index.html`) and, under `Windows/`, the wheel reader and the vJoy / ViGEm backends. |
 | `tests/WheelBridge.Tests` | Dependency-free test runner. |
-| `scripts/` | `build.ps1`, `autostart.ps1`, `nuget.offline.config`. |
+| `scripts/` | `build.ps1`, `autostart.ps1`, `probe-session.ps1` (guided hardware session), `nuget.offline.config`. |
 
 CI (GitHub Actions) builds and tests on Windows and Linux, runs the probe as a smoke test, and uploads
 `WheelBridge.exe` as an artifact.

@@ -75,8 +75,13 @@ The Windows target cannot be built there.
 
 ## First-run checklist (needs a Windows machine with the wheel)
 
-Use `--probe` for steps 2 to 4 and 6: it prints facts as JSON lines that you can read directly. Run it with
-`--out <file>` and a `--seconds` limit, then read the file. Ask the owner for **one physical action at a time**.
+**Fastest path:** `scripts/probe-session.ps1` covers steps 2, 3, 4 (probe part) and 6 in one guided run (~5 min,
+one physical action at a time). The owner can run it alone, with no Claude Code on the PC needed. It writes a folder
+of probe files plus `report.md` in the same shape as "Hardware facts" below. Read the raw `.jsonl` files too: the
+verdicts in the report are heuristics.
+
+To do the steps by hand: use `--probe` (JSON lines you can read directly) with `--out <file>` and a `--seconds`
+limit, then read the file. Ask the owner for **one physical action at a time**.
 
 1. ~~CI green on the `windows` job~~ (done 2026-12-01). Download the `WheelBridge-win-x64` artifact from the latest run, or
    build with `pwsh scripts/build.ps1`.

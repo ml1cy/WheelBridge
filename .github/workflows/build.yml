@@ -38,6 +38,10 @@ jobs:
             if ($summary.type -ne 'summary') { throw "probe ($mode) did not finish with a summary" }
             if ($mode -eq 'sim' -and -not $summary.connected) { throw "simulated wheel not seen" }
           }
+      # The guided hardware session must run end to end in Windows PowerShell 5.1 (what most owners have).
+      - name: Smoke test (guided probe session, simulated)
+        shell: powershell
+        run: ./scripts/probe-session.ps1 -Simulate -NoPrompt -OutDir probe-session-ci
       - uses: actions/upload-artifact@v4
         with:
           name: WheelBridge-win-x64
