@@ -1,11 +1,11 @@
 # WheelBridge
 
-Makes an Xbox-only racing wheel (built for the Thrustmaster Ferrari 458 Spider, an Xbox One wheel) usable in any PC game, with
-Assetto Corsa / NoHesi as the main target.
+Makes Xbox racing wheels work in **any PC game**. It was built for the Thrustmaster Ferrari 458 Spider (an Xbox One
+wheel), and Assetto Corsa / NoHesi is the first target.
 
-These wheels show up to Windows as a *racing wheel* through `Windows.Gaming.Input`, which Microsoft's own games
-(Forza) read, but most other games only look for DirectInput or XInput gamepads and ignore them. WheelBridge reads
-the wheel the Microsoft way and re-publishes it as a virtual device those games do understand.
+Xbox wheels show up in Windows as a *racing wheel* through `Windows.Gaming.Input`. Microsoft's own games (Forza)
+read that, but most other games only look for DirectInput or XInput devices and ignore the wheel. WheelBridge reads
+the wheel the way Microsoft's games do and re-publishes it as a virtual device those other games understand.
 
 ```
  physical wheel ──> Windows.Gaming.Input.RacingWheel ──> calibrate + remap ──┬─> vJoy      (DirectInput wheel)
@@ -13,65 +13,118 @@ the wheel the Microsoft way and re-publishes it as a virtual device those games 
                                       settings page  http://127.0.0.1:5885  <─┘
 ```
 
-> **Status:** the engine, calibration, button mapping and settings page are tested. The three pieces that touch
-> Windows and real hardware (reading the wheel, vJoy output, ViGEm output) have **not yet been run on a real
-> machine**. See [CLAUDE.md](CLAUDE.md) for exactly what is verified and the first-run checklist.
+> **Status: early development, not ready for everyday use.**
+> The engine, calibration, button mapping and settings page are tested, and the Windows build compiles in CI.
+> The parts that touch real hardware (reading the wheel, vJoy output, ViGEm output) have **not yet been run with a
+> wheel plugged in**. That is the current milestone; see [PLAN.md](PLAN.md) for the roadmap and
+> [CLAUDE.md](CLAUDE.md) for exactly what has been verified.
 
 ## Use it
 
-**Requirements:** Windows 10/11, and a **signed** vJoy build for the DirectInput output. The original vJoy's driver
-is not signed for current Windows; the njz3 fork's README points to
-[BrunnerInnovation/vJoy](https://github.com/BrunnerInnovation/vJoy/releases) as the place for the signed Windows 10/11
+**Requirements:** Windows 10/11, and a **signed** vJoy build for the DirectInput output. The original vJoy driver
+is not signed for current Windows. The njz3 fork's README points to
+[BrunnerInnovation/vJoy](https://github.com/BrunnerInnovation/vJoy/releases) for the signed Windows 10/11
 build (it names version 2.2.2.0). Check that page for the current installer before downloading anything. ViGEmBus is
-only needed for the Xbox 360 output, and it is retired upstream (it still works, but receives no updates).
+only needed for the Xbox 360 output; it is retired upstream (it still works, but gets no updates).
 
 1. Install vJoy, open **Configure vJoy**, and set up **device 1** with axes **X, Y, Z, Rx, Ry** and **32 buttons**
    (no POV hats, no force feedback). Apply.
-2. Get `WheelBridge.exe`: build it with `scripts\build.ps1` (output in `dist\`), or download the artifact from the
-   latest successful run under the repo's **Actions** tab.
+2. Get `WheelBridge.exe`: download the `WheelBridge-win-x64` artifact from the latest successful run under the repo's
+   **Actions** tab, or build it yourself with `scripts\build.ps1` (output in `dist\`).
 3. Run `WheelBridge.exe --open`. It runs in the background with no window and opens the settings page.
-4. On the page, confirm your wheel appears at the top (with its USB IDs) and that the live bars move.
+4. On the page, check that your wheel appears at the top (with its USB IDs) and that the live bars move.
 5. In **Assetto Corsa** (or Content Manager), choose the *vJoy Device* and assign steering to the X axis, throttle
-   to Y, brake to Z by moving each control on the wheel.
+   to Y and brake to Z by moving each control on the wheel.
 
-To start it at sign-in: `scripts\autostart.ps1` (undo with `-Remove`). Re-open the page any time with
+To start it at sign-in, run `scripts\autostart.ps1` (undo with `-Remove`). Re-open the page any time with
 `WheelBridge.exe --open`. Settings are saved to `%AppData%\WheelBridge\config.json` and logs to
 `%AppData%\WheelBridge\wheelbridge.log`.
 
 ## What you can tune
 
-- **Steering:** lock range (how much wheel rotation = full lock), centre trim, deadzone, saturation, response curve, invert.
+- **Steering:** lock range (how much wheel rotation gives full lock), centre trim, deadzone, saturation, response curve, invert.
 - **Pedals** (and clutch / handbrake if your wheel has them): deadzone, saturation, response curve, invert.
-- **Buttons:** press a wheel button, see its row light up, choose the vJoy button and Xbox button it becomes.
+- **Buttons:** press a wheel button, see its row light up, and choose which vJoy button and Xbox button it becomes.
 - **Output:** vJoy wheel, virtual Xbox 360 controller, or off.
+
+## Hardware probe
+
+`--probe` prints exactly what Windows reports for your wheel, as one JSON object per line. It creates no virtual
+device and opens no settings page, so it is safe to run alongside WheelBridge or a game.
+
+```
+WheelBridge.exe --probe --seconds 20 --out probe.jsonl
+```
+
+| Line `type` | What it tells you |
+|---|---|
+| `device` | Wheel name, USB vendor/product ID, and whether Windows reports a clutch, handbrake or force-feedback motor |
+| `reading` | Raw steering (-1..1), pedals (0..1) and button bits, written only when something changes |
+| `press` / `release` | Which button bit changed and its name (unknown bits show as `bitN`) |
+| `rate` | Once a second: loop rate, loop-interval jitter (mean / std / p99 / max in ms), fresh reports from the wheel |
+| `summary` | At the end: min/max seen on every axis, and every button seen |
+
+Options: `--hz <n>` (30..1000, default 500), `--seconds <n>` (default: until Ctrl+C), `--out <file>`.
+
+### Report your wheel
+
+Any wheel Windows lists as a racing wheel should work, not just the 458 Spider. If you have a different Xbox wheel,
+run the probe for 30 seconds while you turn fully left and right, press each pedal all the way, and press every
+button once. Then open an issue with the `probe.jsonl` file and your wheel's model name. It contains no personal data,
+only what the wheel reports.
 
 ## Limits
 
 - **No force feedback.** The 458 Spider has no force-feedback motor, so games cannot push back on the wheel.
-- Windows only for real use. On Linux/macOS the host runs with a simulated wheel for development.
+- **Windows only** for real use. On Linux/macOS the host runs with a simulated wheel, for development.
+- **Microsoft games** (Forza and others) already read the wheel natively. Turn the bridge off while playing them, or
+  the game may see the wheel twice. Automatic per-game profiles that handle this are planned.
+
+## Roadmap
+
+From [PLAN.md](PLAN.md):
+
+0. **Prove the hardware assumptions** *(in progress)*: probe the real wheel, record its ranges and button map, and
+   confirm input keeps arriving while a game has focus.
+1. **Rock-solid in Assetto Corsa / NoHesi:** vJoy setup checks, reconnect after unplug or sleep, a calibration wizard.
+2. **Tray app:** status icon, start with Windows, notifications.
+3. **Any game:** per-game profiles that switch automatically when a game starts.
+4. **Public release:** installer, signed releases, docs and a compatible wheels table.
 
 ## Develop
 
-```
+```bash
 dotnet build WheelBridge.sln
-dotnet run --project tests/WheelBridge.Tests
-dotnet run --project src/WheelBridge.Host -- --simulate --dry-run --open    # no hardware needed
+dotnet run --project tests/WheelBridge.Tests                                    # 32 tests
+dotnet run --project src/WheelBridge.Host -- --simulate --dry-run --open      # settings page with a fake wheel
+dotnet run --project src/WheelBridge.Host -- --probe --simulate --seconds 3   # probe with a fake wheel
 ```
 
-Flags: `--open`, `--port <n>`, `--config <path>`, `--simulate` (fake wheel), `--dry-run` (no virtual device), `--help`.
-
-## Layout
+Flags: `--open`, `--port <n>`, `--config <path>`, `--simulate` (fake wheel), `--dry-run` (no virtual device),
+`--probe` (see above), `--help`.
 
 | Path | What |
 |---|---|
-| `src/WheelBridge.Core` | Platform-neutral engine: config, calibration maths, button mapping, polling loop. No dependencies. |
-| `src/WheelBridge.Host` | The background process: HTTP API + settings page (`ui/index.html`) and, under `Windows/`, the wheel reader and the vJoy / ViGEm backends. |
-| `tests/WheelBridge.Tests` | Dependency-free test runner (27 tests). |
+| `src/WheelBridge.Core` | Platform-neutral engine: config, calibration maths, button mapping, polling loop, probe. No dependencies. |
+| `src/WheelBridge.Host` | The background process: HTTP API and settings page (`ui/index.html`) and, under `Windows/`, the wheel reader and the vJoy / ViGEm backends. |
+| `tests/WheelBridge.Tests` | Dependency-free test runner. |
 | `scripts/` | `build.ps1`, `autostart.ps1`, `nuget.offline.config`. |
+
+CI (GitHub Actions) builds and tests on Windows and Linux, runs the probe as a smoke test, and uploads
+`WheelBridge.exe` as an artifact.
+
+## Privacy
+
+No telemetry. Everything stays on your PC. The settings page listens on `127.0.0.1` only and refuses requests from
+other websites.
 
 ## Background
 
 Inspired by [camren-m/XboxWheelCompatibility](https://github.com/camren-m/XboxWheelCompatibility) (MIT, archived),
-which injects a fake gamepad via `InputInjector`. This is a from-scratch rewrite that shares no code with it; it
-fixes the bugs found in that code (stop never stopped the loop, starting twice duplicated handlers, constant
+which injects a fake gamepad through `InputInjector`. WheelBridge is a from-scratch rewrite that shares no code with
+it. It avoids the bugs found in that code (stop never stopped the loop, starting twice duplicated handlers, constant
 injection, no calibration or mapping) and adds a DirectInput output, which is what Assetto Corsa wants.
+
+## License
+
+Not chosen yet (MIT is the current recommendation; see PLAN.md). Until a license is added, all rights are reserved.

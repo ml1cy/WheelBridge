@@ -28,8 +28,9 @@ Host/Program.cs: Kestrel on 127.0.0.1:5885  →  GET / (ui/index.html embedded),
 
 - `src/WheelBridge.Core` (net8.0, **no dependencies, platform-neutral**): `Types.cs` (state structs, interfaces, enums),
   `Config.cs` (config model + JSON + `Sanitize()` + `ConfigStore`), `Mapping.cs` (`Curves`, `Mapper`),
-  `Engine.cs` (`BridgeEngine`: poll → map → send only on change, live config apply, backend retry), `Simulated.cs`
-  (`SimulatedWheelSource`, `NullBackend`).
+  `Engine.cs` (`BridgeEngine`: poll → map → send only on change, live config apply, backend retry), `Pacer.cs`
+  (`LoopPacer`, shared by engine and probe; `IntervalStats` for jitter), `Probe.cs` (`--probe` JSON-lines hardware
+  probe), `Simulated.cs` (`SimulatedWheelSource`, `NullBackend`).
 - `src/WheelBridge.Host`: `Program.cs` (HTTP API + guards), `Support.cs` (`Options`, `Log`, `Platform` switchboard),
   `ui/index.html` (single file, vanilla JS, embedded as a resource, no build step, no external requests),
   `Windows/*.cs` (only compiled on Windows, behind `#if WB_WINDOWS`).
@@ -43,8 +44,9 @@ That equivalence is assumed from the docs and is not yet confirmed on hardware.
 
 ```bash
 dotnet build WheelBridge.sln
-dotnet run --project tests/WheelBridge.Tests                                  # 27 tests, all should pass
+dotnet run --project tests/WheelBridge.Tests                                  # 32 tests, all should pass
 dotnet run --project src/WheelBridge.Host -- --simulate --dry-run --open      # full UI with a fake wheel, no hardware
+dotnet run --project src/WheelBridge.Host -- --probe --simulate --seconds 3   # probe output with a fake wheel
 pwsh scripts/build.ps1                                                        # Windows: single-file dist/WheelBridge.exe
 ```
 
@@ -60,10 +62,12 @@ The Windows target cannot be built there.
 
 | Area | Status |
 |---|---|
-| Curves, mapper, config sanitising/round-trip, config store, engine (feeding, dedupe, hot config, backend swap, retry, neutral on unplug, shutdown) | **Tested** (27 tests) |
+| Curves, mapper, config sanitising/round-trip, config store, engine (feeding, dedupe, hot config, backend swap, retry, neutral on unplug, shutdown) | **Tested** (unit tests) |
+| `LoopPacer`, `IntervalStats`, `Probe` (device/edge/change/rate/summary lines, unplug/replug) | **Tested** (unit tests, 32 in total) |
 | HTTP API, localhost/Origin/header guards, SSE stream, settings page (live bars, saving, flush on tab close, mobile layout) | **Tested** against a simulated wheel with a real browser (Playwright) |
-| `Windows/*.cs` compile | Type-checked against hand-written stubs only. The **GitHub Actions `windows` job is the first real compile**: check its result. |
-| `RacingWheelSource` (reads the wheel) | **Never run.** API usage is from memory of the docs. |
+| `Windows/*.cs` compile | **Compiles in CI** against the real Windows SDK and Nefarius.ViGEm.Client 1.21.256: 0 errors, 0 warnings (first run 2026-12-01). Compiling proves the API names and signatures exist, not that they behave as assumed. |
+| Published `WheelBridge.exe` starts and runs `--probe` | CI smoke test on `windows-latest`, with the simulated wheel and with the real `RacingWheelSource` (no wheel attached there). |
+| `RacingWheelSource` (reads the wheel) | **Never run with a wheel.** Only constructed on a CI runner with no wheel attached. |
 | `VJoyBackend` (P/Invoke into `vJoyInterface.dll`) | **Never run.** Signatures/enum values/axis usages are from memory of the vJoy SDK. |
 | `Xbox360Backend` (Nefarius.ViGEm.Client 1.21.256) | **Never run.** API names from memory. |
 | `TimerResolution` (1 ms timer + opt-out of Win11 timer throttling) | **Never run.** |
@@ -71,19 +75,50 @@ The Windows target cannot be built there.
 
 ## First-run checklist (needs a Windows machine with the wheel)
 
-1. CI green on the `windows` job (fixes any real-API compile errors first).
-2. `WheelBridge.exe --open`: does the wheel appear with a sensible name and VID/PID? Record the IDs here once known.
-3. Do the live bars move and do wheel buttons light the right chips? If chips are off by some offset, `PhysButtons.Names`
-   does not match `RacingWheelButtons` bit order: fix the table.
-4. **Background input:** with another window focused (a game, ideally), do the live bars still move? WGI may only
-   deliver input to the foreground app. If readings freeze when unfocused, this design needs a different input path
-   (options: a hidden always-present window, `RawGameController`, the GameInput API, or running as a service like the
-   original project did). This is the biggest unproven assumption.
+Use `--probe` for steps 2 to 4 and 6: it prints facts as JSON lines that you can read directly. Run it with
+`--out <file>` and a `--seconds` limit, then read the file. Ask the owner for **one physical action at a time**.
+
+1. ~~CI green on the `windows` job~~ (done 2026-12-01). Download the `WheelBridge-win-x64` artifact from the latest run, or
+   build with `pwsh scripts/build.ps1`.
+2. **Identity:** `WheelBridge.exe --probe --seconds 5 --out probe-id.jsonl` with the wheel plugged in. The `device` line
+   gives name, VID:PID, `hasClutch`, `hasHandbrake`, `hasForceFeedback`. Record them under "Hardware facts".
+3. **Ranges and buttons:** start a 60 s probe, then ask the owner, one at a time: centre the wheel and let go; turn fully
+   left and hold; fully right and hold; floor the throttle; floor the brake; then press every button once, slowly, in
+   an order you dictate. Read `summary` for min/max, `press` lines for bit numbers. Any `bitN` name or a bit that does
+   not match the button pressed means `PhysButtons.Names` is wrong: fix the table (and the JS `PHYS` list in
+   `ui/index.html`). Also ask the owner the wheel's **lock-to-lock rotation in degrees** (Thrustmaster lists about 240° for the
+   458 Spider; confirm it, because AC's steer lock must match it).
+4. **Background input:** start the probe *without* a console window (e.g. `Start-Process WheelBridge.exe -ArgumentList
+   '--probe','--seconds','40','--out','probe-bg.jsonl'`), then ask the owner to click into another window (ideally a
+   game) and turn the wheel slowly for 30 s. If `reading` lines keep arriving and `rate.deviceUpdates` stays above 0
+   while unfocused, background input works. If readings freeze when unfocused, this design needs a different input path
+   (in order to try: the GameInput API, `RawGameController`, a per-user service). This is the biggest unproven
+   assumption. Repeat it with the normal (non-probe) windowless build, because the engine's process differs.
 5. vJoy: with device 1 configured, does `joy.cpl` / vJoy Monitor show the axes and buttons move? Does the status box
    say "vJoy device 1 (32 buttons)"?
-6. Is the loop really ~250 Hz while the process is windowless (status shows `engine: N Hz`)? If it is ~64 Hz, the Win11
-   timer opt-out in `TimerResolution.cs` is not working.
+6. **Timing:** probe at `--hz 250` and `--hz 1000` for 20 s each, windowless. `rate.loopHz` near the target and
+   `intervalP99Ms` close to the period mean the timer works; ~64 Hz means the Win11 timer opt-out in
+   `TimerResolution.cs` is not working. `deviceUpdates` per second is the wheel's own report rate: polling faster than
+   that gains nothing. Also check `engine: N Hz` on the settings page.
 7. Assetto Corsa: select the vJoy device, bind steering/throttle/brake, drive. Then try NoHesi.
+
+## Hardware facts
+
+Fill this in during Milestone 0 from probe output (keep the probe files' key numbers, not the files).
+
+| Fact | Value | How measured |
+|---|---|---|
+| Windows display name | *unknown* | `device.name` |
+| VID:PID | *unknown* | `device.vidPid` |
+| HasClutch / HasHandbrake / WheelMotor | *unknown* | `device` line |
+| Steering at full left / centre / full right | *unknown* | `summary.steering`, `reading` at rest |
+| Throttle and brake released / floored, resting noise | *unknown* | `summary`, `reading` lines at rest |
+| Physical rotation, lock to lock | *unknown* (~240° per Thrustmaster's spec; confirm) | owner / manual |
+| Wheel report rate (fresh reports per second) | *unknown* | `rate.deviceUpdates` |
+| Loop jitter at 250 / 1000 Hz (p99, max) | *unknown* | `rate` lines, windowless |
+| Input keeps arriving with a game focused | *unknown* | step 4 above |
+
+Button map (physical label on the wheel → bit → `PhysButtons.Names` entry): *not recorded yet*.
 
 ## Conventions
 
