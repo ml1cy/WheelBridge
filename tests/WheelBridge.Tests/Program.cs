@@ -282,6 +282,74 @@ Test("applying a config persists it", () =>
     Directory.Delete(dir, true);
 });
 
+Console.WriteLine("Timing");
+Test("interval stats: mean, std, p99, max", () =>
+{
+    var st = new IntervalStats();
+    True(st.Summarise().Count == 0, "empty is all zeros");
+    for (int i = 0; i < 99; i++) st.Add(2.0);
+    st.Add(12.0);
+    st.Add(double.NaN); st.Add(-1); // ignored
+    var s = st.Summarise();
+    True(s.Count == 100, "count"); Near(s.MeanMs, 2.1); Near(s.MaxMs, 12); Near(s.P99Ms, 2.0);
+    Near(s.StdMs, Math.Sqrt((99 * 0.01 + 98.01) / 100), 1e-9, "std");
+});
+Test("loop pacer holds roughly the requested rate", () =>
+{
+    var clock = System.Diagnostics.Stopwatch.StartNew();
+    var pacer = new LoopPacer(clock);
+    int n = 0;
+    while (clock.ElapsedMilliseconds < 500) { pacer.Wait(200, () => false); n++; }
+    True(n is > 70 and < 120, $"expected about 100 ticks in 0.5 s at 200 Hz, got {n}");
+});
+Test("loop pacer stops waiting when asked", () =>
+{
+    var clock = System.Diagnostics.Stopwatch.StartNew();
+    var pacer = new LoopPacer(clock);
+    pacer.Wait(30, () => true);
+    True(clock.ElapsedMilliseconds < 20, "returned immediately");
+});
+
+Console.WriteLine("Probe");
+List<JsonElement> RunProbe(IWheelSource src, double seconds, int hz = 500)
+{
+    var sw = new StringWriter();
+    new Probe(src, sw) { Hz = hz, Duration = TimeSpan.FromSeconds(seconds) }.Run();
+    return sw.ToString().Split('\n', StringSplitOptions.RemoveEmptyEntries).Select(l => JsonDocument.Parse(l).RootElement.Clone()).ToList();
+}
+string Type(JsonElement e) => e.GetProperty("type").GetString()!;
+Test("probe reports device, edges, changes only, rate and summary", () =>
+{
+    var src = new ScriptedSource();
+    src.Script = t => t < 0.3
+        ? new WheelState { Steering = -0.9f, Throttle = 0f, Timestamp = 1 }
+        : new WheelState { Steering = 0.8f, Throttle = 1f, Buttons = (1u << 6) | (1u << 25), Timestamp = 2 };
+    var lines = RunProbe(src, 1.2);
+    True(Type(lines[0]) == "start", "start first");
+    var dev = lines.First(l => Type(l) == "device");
+    True(dev.GetProperty("vidPid").GetString() == "044F:B65E", "vid:pid formatted as hex");
+    True(lines.Count(l => Type(l) == "reading") == 2, "only two distinct readings written");
+    var presses = lines.Where(l => Type(l) == "press").Select(l => l.GetProperty("name").GetString()).ToList();
+    True(presses.SequenceEqual(new[] { "Button1", "bit25" }), "press edges incl. unknown bit: " + string.Join(",", presses));
+    var rate = lines.First(l => Type(l) == "rate");
+    True(rate.GetProperty("loopHz").GetDouble() > 200, "loop rate measured");
+    True(rate.GetProperty("deviceUpdates").GetInt64() == 2, "two distinct device timestamps");
+    var sum = lines[^1];
+    True(Type(sum) == "summary", "summary last");
+    Near(sum.GetProperty("steering").GetProperty("min").GetDouble(), -0.9);
+    Near(sum.GetProperty("steering").GetProperty("max").GetDouble(), 0.8);
+    True(sum.GetProperty("unknownBitsSeen").GetUInt32() == 1u << 25, "unknown bits reported");
+    True(sum.GetProperty("buttonsSeen").EnumerateArray().Any(b => b.GetString() == "Button1"));
+});
+Test("probe reports unplug and replug", () =>
+{
+    var src = new ScriptedSource();
+    src.Script = t => t is > 0.1 and < 0.25 ? null : new WheelState { Brake = 0.5f };
+    var lines = RunProbe(src, 0.4);
+    var devs = lines.Where(l => Type(l) == "device").Select(l => l.GetProperty("connected").GetBoolean()).ToList();
+    True(devs.SequenceEqual(new[] { true, false, true }), "connected, lost, connected: " + string.Join(",", devs));
+});
+
 Console.WriteLine($"\n{passed} passed, {failed} failed");
 return failed == 0 ? 0 : 1;
 
@@ -294,6 +362,21 @@ sealed class FakeSource : IWheelSource
     public WheelState State { get { lock (_l) return _state; } set { lock (_l) _state = value; } }
     public DeviceInfo? Device => new DeviceInfo { Name = "fake" };
     public bool TryRead(out WheelState state) { state = State; return _connected; }
+    public void Dispose() { }
+}
+
+/// <summary>A wheel driven by a function of time; null means unplugged.</summary>
+sealed class ScriptedSource : IWheelSource
+{
+    private readonly System.Diagnostics.Stopwatch _clock = System.Diagnostics.Stopwatch.StartNew();
+    public Func<double, WheelState?> Script { get; set; } = _ => new WheelState();
+    public DeviceInfo? Device { get; } = new DeviceInfo { Name = "scripted", VendorId = 0x044F, ProductId = 0xB65E };
+    public bool TryRead(out WheelState state)
+    {
+        var s = Script(_clock.Elapsed.TotalSeconds);
+        state = s ?? default;
+        return s.HasValue;
+    }
     public void Dispose() { }
 }
 

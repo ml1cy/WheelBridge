@@ -151,7 +151,7 @@ public sealed class BridgeEngine : IDisposable
 
         long frames = 0;
         TimeSpan rateStart = clock.Elapsed;
-        TimeSpan nextTick = clock.Elapsed;
+        var pacer = new LoopPacer(clock);
 
         void CloseBackend()
         {
@@ -235,16 +235,7 @@ public sealed class BridgeEngine : IDisposable
                 rateStart = now;
             }
 
-            // Pace the loop. Sleep(1) for the bulk of the wait, then yield for the last stretch.
-            nextTick += TimeSpan.FromSeconds(1.0 / Math.Max(30, cfg.PollHz));
-            if (nextTick < clock.Elapsed - TimeSpan.FromMilliseconds(50)) nextTick = clock.Elapsed; // fell behind; do not burst
-            while (!_stop)
-            {
-                var remaining = nextTick - clock.Elapsed;
-                if (remaining <= TimeSpan.Zero) break;
-                if (remaining > TimeSpan.FromMilliseconds(1.5)) Thread.Sleep(1);
-                else Thread.Yield();
-            }
+            pacer.Wait(cfg.PollHz, () => _stop);
         }
 
         CloseBackend();

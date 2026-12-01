@@ -12,6 +12,12 @@ public struct WheelState
     public float Handbrake;
     /// <summary>Bit i is pressed when <see cref="PhysButtons.Names"/>[i] is held.</summary>
     public uint Buttons;
+    /// <summary>
+    /// The source's own timestamp for this reading (microseconds, arbitrary epoch), or 0 if it has none.
+    /// It changes when the device delivers a new report, so a frozen value means no fresh input is arriving.
+    /// Not part of the mapped output.
+    /// </summary>
+    public ulong Timestamp;
     public bool HasClutch;
     public bool HasHandbrake;
 }

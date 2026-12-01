@@ -106,8 +106,10 @@ internal sealed class RacingWheelSource : IWheelSource
         state.Brake = (float)r.Brake;
         state.Clutch = (float)r.Clutch;
         state.Handbrake = (float)r.Handbrake;
-        // RacingWheelButtons is a flags enum whose bit order matches PhysButtons.Names.
-        state.Buttons = (uint)r.Buttons & PhysButtons.Mask;
+        // RacingWheelButtons is a flags enum whose bit order should match PhysButtons.Names. Keep every bit so
+        // --probe can reveal unexpected ones; the Mapper ignores bits beyond PhysButtons.Mask.
+        state.Buttons = (uint)r.Buttons;
+        state.Timestamp = r.Timestamp;
         state.HasClutch = hasClutch;
         state.HasHandbrake = hasHandbrake;
         return true;

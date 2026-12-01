@@ -8,9 +8,12 @@ using WheelBridge.Host;
 var opts = Options.Parse(args);
 if (opts.Help)
 {
-    Log.Info(Options.HelpText);
+    Platform.AttachParentConsole();
+    Console.WriteLine(Options.HelpText);
     return 0;
 }
+
+if (opts.Probe) return RunProbe(opts);
 
 Log.Init();
 Log.Info($"WheelBridge starting (simulate={opts.Simulate}, dry-run={opts.DryRun}, port={opts.Port})");
@@ -136,6 +139,43 @@ catch (Exception ex)
     return 1;
 }
 return 0;
+
+// Milestone 0 hardware probe: no web server, no virtual device, no single-instance lock (reading the wheel
+// alongside a running WheelBridge is fine), so it can run while a game and the bridge are both up.
+static int RunProbe(Options opts)
+{
+    if (opts.ProbeOut == null) Platform.AttachParentConsole();
+    TextWriter output;
+    try
+    {
+        output = opts.ProbeOut == null
+            ? Console.Out
+            : new StreamWriter(opts.ProbeOut, append: false) { AutoFlush = true };
+    }
+    catch (Exception ex)
+    {
+        Console.Error.WriteLine("Cannot write " + opts.ProbeOut + ": " + ex.Message);
+        return 2;
+    }
+
+    using var timer = Platform.BeginHighResolutionTimer();
+    using var source = Platform.CreateSource(opts.Simulate);
+    var probe = new Probe(source, output)
+    {
+        Hz = opts.ProbeHz,
+        Duration = TimeSpan.FromSeconds(opts.ProbeSeconds),
+    };
+    Console.CancelKeyPress += (_, e) => { e.Cancel = true; probe.Stop(); };
+    try
+    {
+        probe.Run();
+    }
+    finally
+    {
+        if (!ReferenceEquals(output, Console.Out)) output.Dispose();
+    }
+    return 0;
+}
 
 static string LoadEmbedded(string name)
 {

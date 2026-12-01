@@ -22,6 +22,22 @@ jobs:
       - name: Publish single-file exe
         shell: pwsh
         run: ./scripts/build.ps1
+      # Run the real exe: the probe with a simulated wheel must produce a summary, and the probe with the real
+      # Windows.Gaming.Input reader must start and report "no wheel" cleanly (the runner has no wheel).
+      - name: Smoke test (probe)
+        shell: pwsh
+        run: |
+          foreach ($mode in @('sim', 'real')) {
+            $out = "probe-$mode.jsonl"
+            $args = @('--probe', '--seconds', '3', '--out', $out)
+            if ($mode -eq 'sim') { $args += '--simulate' }
+            $p = Start-Process -FilePath dist\WheelBridge.exe -ArgumentList $args -Wait -PassThru
+            if ($p.ExitCode -ne 0) { throw "probe ($mode) exited with $($p.ExitCode)" }
+            Get-Content $out | Where-Object { $_ -notmatch '"type":"reading"' }
+            $summary = Get-Content $out | Select-Object -Last 1 | ConvertFrom-Json
+            if ($summary.type -ne 'summary') { throw "probe ($mode) did not finish with a summary" }
+            if ($mode -eq 'sim' -and -not $summary.connected) { throw "simulated wheel not seen" }
+          }
       - uses: actions/upload-artifact@v4
         with:
           name: WheelBridge-win-x64
@@ -38,3 +54,5 @@ jobs:
           dotnet-version: 8.0.x
       - run: dotnet build WheelBridge.sln -c Release
       - run: dotnet run --project tests/WheelBridge.Tests -c Release --no-build
+      - name: Smoke test (probe, simulated wheel)
+        run: dotnet run --project src/WheelBridge.Host -c Release --no-build -- --probe --simulate --seconds 2 | tail -2

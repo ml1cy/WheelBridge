@@ -11,6 +11,10 @@ internal sealed class Options
     public bool Open { get; private set; }
     public bool Help { get; private set; }
     public string? ConfigPath { get; private set; }
+    public bool Probe { get; private set; }
+    public int ProbeHz { get; private set; } = 500;
+    public double ProbeSeconds { get; private set; }
+    public string? ProbeOut { get; private set; }
     public string Url => $"http://127.0.0.1:{Port}/";
 
     public const string HelpText = """
@@ -22,6 +26,14 @@ internal sealed class Options
           --simulate      use a fake wheel (sweeps its axes) instead of real hardware
           --dry-run       do not create any virtual device (preview only)
           --help          show this text
+
+        Hardware probe (prints what the wheel reports as JSON lines, then exits; no settings page,
+        no virtual device, safe to run while WheelBridge is running):
+          --probe           start the probe
+          --hz <n>          probe loop rate, 30..1000 (default 500)
+          --seconds <n>     stop after n seconds (default: run until Ctrl+C)
+          --out <path>      write the JSON lines to a file instead of the console
+          e.g.  WheelBridge.exe --probe --seconds 20 --out probe.jsonl
         """;
 
     public static Options Parse(string[] args)
@@ -39,6 +51,13 @@ internal sealed class Options
                     o.Port = p; i++; break;
                 case "--config" when i + 1 < args.Length:
                     o.ConfigPath = args[++i]; break;
+                case "--probe": o.Probe = true; break;
+                case "--hz" when i + 1 < args.Length && int.TryParse(args[i + 1], out var hz):
+                    o.ProbeHz = Math.Clamp(hz, 30, 1000); i++; break;
+                case "--seconds" when i + 1 < args.Length && double.TryParse(args[i + 1], System.Globalization.NumberStyles.Float, System.Globalization.CultureInfo.InvariantCulture, out var sec):
+                    o.ProbeSeconds = Math.Max(0, sec); i++; break;
+                case "--out" when i + 1 < args.Length:
+                    o.ProbeOut = args[++i]; break;
             }
         }
         return o;
@@ -117,6 +136,29 @@ internal static class Platform
         return new NoopDisposable();
 #endif
     }
+
+    /// <summary>
+    /// The Windows build is a windowed (WinExe) program, so it has no console of its own. When run from a terminal
+    /// for console output (--probe, --help), attach to the terminal's console. Output that is already redirected
+    /// to a pipe or file (as when Claude Code runs it) works without this.
+    /// </summary>
+    public static void AttachParentConsole()
+    {
+#if WB_WINDOWS
+        try
+        {
+            if (Console.IsOutputRedirected) return;
+            if (AttachConsole(-1)) // ATTACH_PARENT_PROCESS
+                Console.SetOut(new StreamWriter(Console.OpenStandardOutput()) { AutoFlush = true });
+        }
+        catch { /* no console available; --out still works */ }
+#endif
+    }
+
+#if WB_WINDOWS
+    [System.Runtime.InteropServices.DllImport("kernel32.dll")]
+    private static extern bool AttachConsole(int processId);
+#endif
 
     public static void OpenBrowser(string url)
     {
