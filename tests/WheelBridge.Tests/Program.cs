@@ -1,0 +1,313 @@
+using System.Text.Json;
+using WheelBridge.Core;
+
+// Tiny dependency-free test runner (no NuGet needed). Exit code 1 if anything fails.
+int passed = 0, failed = 0;
+
+void Test(string name, Action body)
+{
+    try { body(); passed++; Console.WriteLine($"  ok    {name}"); }
+    catch (Exception ex) { failed++; Console.WriteLine($"  FAIL  {name}\n        {ex.Message}"); }
+}
+
+void True(bool cond, string msg = "expected true") { if (!cond) throw new Exception(msg); }
+void Near(double actual, double expected, double tol = 1e-4, string? what = null)
+{
+    if (Math.Abs(actual - expected) > tol) throw new Exception($"{what ?? "value"}: expected {expected}, got {actual}");
+}
+bool WaitFor(Func<bool> cond, int ms = 3000)
+{
+    var end = Environment.TickCount64 + ms;
+    while (Environment.TickCount64 < end) { if (cond()) return true; Thread.Sleep(5); }
+    return cond();
+}
+
+Console.WriteLine("Curves");
+Test("pedal is linear by default", () =>
+{
+    var c = new AxisConfig();
+    Near(Curves.Pedal(0, c), 0); Near(Curves.Pedal(0.5f, c), 0.5); Near(Curves.Pedal(1, c), 1);
+});
+Test("pedal deadzone and saturation", () =>
+{
+    var c = new AxisConfig { Deadzone = 0.1, Saturation = 0.9 };
+    Near(Curves.Pedal(0.05f, c), 0); Near(Curves.Pedal(0.5f, c), 0.5); Near(Curves.Pedal(0.95f, c), 1);
+});
+Test("pedal gamma", () =>
+{
+    var c = new AxisConfig { Gamma = 2 };
+    Near(Curves.Pedal(0.5f, c), 0.25);
+});
+Test("pedal invert", () =>
+{
+    var c = new AxisConfig { Invert = true };
+    Near(Curves.Pedal(0, c), 1); Near(Curves.Pedal(1, c), 0); Near(Curves.Pedal(0.25f, c), 0.75);
+});
+Test("pedal clamps out-of-range and NaN", () =>
+{
+    var c = new AxisConfig();
+    Near(Curves.Pedal(5, c), 1); Near(Curves.Pedal(-5, c), 0); Near(Curves.Pedal(float.NaN, c), 0);
+});
+Test("steering is linear and symmetric by default", () =>
+{
+    var c = new SteeringConfig();
+    Near(Curves.Steer(-1, c), -1); Near(Curves.Steer(0, c), 0); Near(Curves.Steer(0.3f, c), 0.3); Near(Curves.Steer(-0.3f, c), -0.3);
+});
+Test("steering range 0.5 reaches full lock at half rotation", () =>
+{
+    var c = new SteeringConfig { Range = 0.5 };
+    Near(Curves.Steer(0.25f, c), 0.5); Near(Curves.Steer(0.5f, c), 1); Near(Curves.Steer(0.9f, c), 1);
+});
+Test("steering trim shifts the centre", () =>
+{
+    var c = new SteeringConfig { Trim = 0.1 };
+    Near(Curves.Steer(-0.1f, c), 0); Near(Curves.Steer(0, c), 0.1);
+});
+Test("steering invert and deadzone", () =>
+{
+    var c = new SteeringConfig { Invert = true, Deadzone = 0.1 };
+    Near(Curves.Steer(0.05f, c), 0); True(Curves.Steer(0.5f, c) < 0, "inverted should be negative");
+});
+
+Console.WriteLine("Mapper");
+Test("default vJoy button mapping", () =>
+{
+    var m = new Mapper(BridgeConfig.CreateDefault());
+    var s = new WheelState { Buttons = 1u << Array.IndexOf(PhysButtons.Names, "Button1") };
+    True(m.Map(s).VJoyButtons == 1u, "Button1 -> vJoy 1");
+    s.Buttons = 1u << Array.IndexOf(PhysButtons.Names, "Button16");
+    True(m.Map(s).VJoyButtons == 1u << 15, "Button16 -> vJoy 16");
+    s.Buttons = 1u << Array.IndexOf(PhysButtons.Names, "PreviousGear");
+    True(m.Map(s).VJoyButtons == 1u << 16, "PreviousGear -> vJoy 17");
+    s.Buttons = 1u << Array.IndexOf(PhysButtons.Names, "DPadRight");
+    True(m.Map(s).VJoyButtons == 1u << 21, "DPadRight -> vJoy 22");
+});
+Test("default Xbox button mapping", () =>
+{
+    var m = new Mapper(BridgeConfig.CreateDefault());
+    uint Bit(string n) => 1u << Array.IndexOf(PhysButtons.Names, n);
+    True(m.Map(new WheelState { Buttons = Bit("Button3") }).XboxButtons == XboxButton.A);
+    True(m.Map(new WheelState { Buttons = Bit("NextGear") }).XboxButtons == XboxButton.RightShoulder);
+    True(m.Map(new WheelState { Buttons = Bit("DPadUp") | Bit("Button6") }).XboxButtons == (XboxButton.DPadUp | XboxButton.Y));
+    True(m.Map(new WheelState { Buttons = Bit("Button10") }).XboxButtons == XboxButton.None);
+});
+Test("unassigned (0) button sends nothing; custom target works", () =>
+{
+    var cfg = BridgeConfig.CreateDefault();
+    cfg.VJoyButtons["Button1"] = 0;
+    cfg.VJoyButtons["Button2"] = 32;
+    cfg.XboxButtons["Button2"] = "Guide";
+    var m = new Mapper(cfg.Sanitize());
+    True(m.Map(new WheelState { Buttons = 1u << 6 }).VJoyButtons == 0, "Button1 unassigned");
+    var o = m.Map(new WheelState { Buttons = 1u << 7 });
+    True(o.VJoyButtons == 1u << 31, "Button2 -> vJoy 32");
+    True(o.XboxButtons == XboxButton.Guide, "Button2 -> Guide");
+});
+Test("two physical buttons may share a target", () =>
+{
+    var cfg = BridgeConfig.CreateDefault();
+    cfg.VJoyButtons["Button1"] = 5; cfg.VJoyButtons["Button2"] = 5;
+    var m = new Mapper(cfg.Sanitize());
+    True(m.Map(new WheelState { Buttons = 0b11000000 }).VJoyButtons == 1u << 4);
+});
+Test("missing clutch/handbrake map to zero", () =>
+{
+    var m = new Mapper(BridgeConfig.CreateDefault());
+    var o = m.Map(new WheelState { Clutch = 1, Handbrake = 1, HasClutch = false, HasHandbrake = false });
+    Near(o.Clutch, 0); Near(o.Handbrake, 0);
+    o = m.Map(new WheelState { Clutch = 1, Handbrake = 0.5f, HasClutch = true, HasHandbrake = true });
+    Near(o.Clutch, 1); Near(o.Handbrake, 0.5);
+});
+
+Console.WriteLine("Config");
+Test("defaults survive a JSON round trip", () =>
+{
+    var a = BridgeConfig.CreateDefault();
+    var b = JsonSerializer.Deserialize<BridgeConfig>(JsonSerializer.Serialize(a, Json.Options), Json.Options)!.Sanitize();
+    True(JsonSerializer.Serialize(a, Json.Options) == JsonSerializer.Serialize(b, Json.Options));
+});
+Test("sanitize clamps wild values", () =>
+{
+    var c = new BridgeConfig { VJoyDevice = 99, PollHz = 5, Backend = (BackendKind)42 };
+    c.Steering.Range = 0; c.Steering.Trim = 9; c.Throttle.Gamma = double.NaN; c.Brake.Deadzone = 5;
+    c.VJoyButtons["Button1"] = 500;
+    c.XboxButtons["Button1"] = "A, B";
+    c.Sanitize();
+    True(c.VJoyDevice == 16); True(c.PollHz == 30); True(c.Backend == BackendKind.VJoy);
+    Near(c.Steering.Range, 0.1); Near(c.Steering.Trim, 0.5); Near(c.Throttle.Gamma, 1); Near(c.Brake.Deadzone, 0.9);
+    True(c.VJoyButtons["Button1"] == 32); True(c.XboxButtons["Button1"] == "None");
+});
+Test("partial JSON is filled with defaults", () =>
+{
+    var c = JsonSerializer.Deserialize<BridgeConfig>("""{"backend":"Xbox360","steering":{"range":0.6},"vJoyButtons":{"Button1":9}}""", Json.Options)!.Sanitize();
+    True(c.Backend == BackendKind.Xbox360); Near(c.Steering.Range, 0.6);
+    True(c.VJoyButtons["Button1"] == 9); True(c.VJoyButtons["Button2"] == 2, "missing key gets default");
+    True(c.XboxButtons["Button3"] == "A");
+});
+Test("config store saves, loads and quarantines a corrupt file", () =>
+{
+    var dir = Path.Combine(Path.GetTempPath(), "wb-test-" + Guid.NewGuid().ToString("N"));
+    var store = new ConfigStore(Path.Combine(dir, "config.json"));
+    True(store.Load().Backend == BackendKind.VJoy, "missing file -> defaults");
+    var cfg = BridgeConfig.CreateDefault(); cfg.Backend = BackendKind.Xbox360; cfg.Steering.Range = 0.7;
+    store.Save(cfg);
+    var back = store.Load(); True(back.Backend == BackendKind.Xbox360); Near(back.Steering.Range, 0.7);
+    File.WriteAllText(store.Path, "{ not json");
+    True(store.Load().Backend == BackendKind.VJoy, "corrupt -> defaults");
+    True(File.Exists(store.Path + ".bad"), "corrupt file kept as .bad");
+    Directory.Delete(dir, true);
+});
+Test("OutputState equality ignores sub-resolution noise", () =>
+{
+    var a = new OutputState { Steering = 0.5f }; var b = new OutputState { Steering = 0.5f + 1e-7f };
+    True(a == b); b.Steering = 0.51f; True(a != b);
+    b = a; b.VJoyButtons = 1; True(a != b);
+});
+
+Console.WriteLine("Engine");
+
+// A scriptable wheel for engine tests.
+var fake = new FakeSource();
+Test("engine drives the backend with mapped values, and only when they change", () =>
+{
+    var made = new List<NullBackend>();
+    var engine = new BridgeEngine(fake, (k, c) => { var b = new NullBackend("fake " + k); made.Add(b); return b; }, null, BridgeConfig.CreateDefault());
+    fake.State = new WheelState { Steering = 0.5f, Throttle = 1f, Buttons = 1u << 6 };
+    fake.Connected = true;
+    engine.Start();
+    try
+    {
+        True(WaitFor(() => made.Count == 1 && made[0].Last.Throttle == 1f), "backend created and fed");
+        Near(made[0].Last.Steering, 0.5); True(made[0].Last.VJoyButtons == 1u);
+        int sends = made[0].Sends;
+        Thread.Sleep(150);
+        True(made[0].Sends == sends, $"no sends while nothing changes (was {sends}, now {made[0].Sends})");
+        True(engine.GetStatus().BackendOk && engine.GetStatus().WheelConnected);
+        True(WaitFor(() => engine.GetStatus().LoopHz > 100, 3000), "loop rate reported");
+    }
+    finally { engine.Dispose(); }
+});
+Test("wheel unplugged sends neutral", () =>
+{
+    var nb = new NullBackend("x");
+    var engine = new BridgeEngine(fake, (k, c) => nb, null, BridgeConfig.CreateDefault());
+    fake.State = new WheelState { Steering = 0.8f, Brake = 1f }; fake.Connected = true;
+    engine.Start();
+    try
+    {
+        True(WaitFor(() => nb.Last.Brake == 1f));
+        fake.Connected = false;
+        True(WaitFor(() => nb.Last.Brake == 0f && nb.Last.Steering == 0f), "neutral after unplug");
+        True(!engine.GetStatus().WheelConnected);
+    }
+    finally { engine.Dispose(); }
+});
+Test("config change is applied live and backend is swapped", () =>
+{
+    var kinds = new List<BackendKind>();
+    var engine = new BridgeEngine(fake, (k, c) => { kinds.Add(k); return new NullBackend(k.ToString()); }, null, BridgeConfig.CreateDefault());
+    fake.State = new WheelState(); fake.Connected = true;
+    engine.Start();
+    try
+    {
+        True(WaitFor(() => kinds.Count == 1 && kinds[0] == BackendKind.VJoy));
+        var cfg = engine.GetConfig(); cfg.Backend = BackendKind.Xbox360;
+        engine.ApplyConfig(cfg);
+        True(WaitFor(() => kinds.Count == 2 && kinds[1] == BackendKind.Xbox360), "swapped to Xbox360");
+        cfg.Enabled = false; engine.ApplyConfig(cfg);
+        True(WaitFor(() => !engine.GetStatus().BackendOk && engine.GetStatus().BackendMessage.Contains("disabled")), "disabled releases device");
+        cfg.Enabled = true; cfg.Backend = BackendKind.VJoy; cfg.VJoyDevice = 3; engine.ApplyConfig(cfg);
+        True(WaitFor(() => kinds.Count == 3), "re-enabled");
+        cfg.VJoyDevice = 4; engine.ApplyConfig(cfg);
+        True(WaitFor(() => kinds.Count == 4), "changing the vJoy device id rebuilds the backend");
+    }
+    finally { engine.Dispose(); }
+});
+Test("calibration changes take effect without restarting", () =>
+{
+    var nb = new NullBackend("x");
+    var engine = new BridgeEngine(fake, (k, c) => nb, null, BridgeConfig.CreateDefault());
+    fake.State = new WheelState { Steering = 0.25f }; fake.Connected = true;
+    engine.Start();
+    try
+    {
+        True(WaitFor(() => Math.Abs(nb.Last.Steering - 0.25f) < 1e-3));
+        var cfg = engine.GetConfig(); cfg.Steering.Range = 0.5; engine.ApplyConfig(cfg);
+        True(WaitFor(() => Math.Abs(nb.Last.Steering - 0.5f) < 1e-3), "range halved -> steering doubled");
+    }
+    finally { engine.Dispose(); }
+});
+Test("a failing backend is reported, retried, and recovers", () =>
+{
+    int attempts = 0; var nb = new NullBackend("recovered");
+    var engine = new BridgeEngine(fake, (k, c) => { if (++attempts < 3) throw new InvalidOperationException("vJoy not installed"); return nb; }, null, BridgeConfig.CreateDefault())
+    { RetryDelay = TimeSpan.FromMilliseconds(40) };
+    fake.State = new WheelState { Throttle = 0.5f }; fake.Connected = true;
+    engine.Start();
+    try
+    {
+        True(WaitFor(() => engine.GetStatus().BackendMessage.Contains("vJoy not installed")), "error surfaced");
+        True(WaitFor(() => engine.GetStatus().BackendOk && attempts == 3), "recovered after retries");
+        True(WaitFor(() => Math.Abs(nb.Last.Throttle - 0.5f) < 1e-3), "fed after recovery");
+    }
+    finally { engine.Dispose(); }
+});
+Test("a backend that throws on Send is dropped and rebuilt", () =>
+{
+    int made = 0;
+    var engine = new BridgeEngine(fake, (k, c) => { made++; return new ThrowOnce(); }, null, BridgeConfig.CreateDefault())
+    { RetryDelay = TimeSpan.FromMilliseconds(40) };
+    fake.State = new WheelState { Throttle = 1f }; fake.Connected = true;
+    engine.Start();
+    try { True(WaitFor(() => made >= 2), "rebuilt after Send failure"); }
+    finally { engine.Dispose(); }
+});
+Test("dispose centres the device and disposes the backend", () =>
+{
+    var nb = new TrackingBackend();
+    var engine = new BridgeEngine(fake, (k, c) => nb, null, BridgeConfig.CreateDefault());
+    fake.State = new WheelState { Steering = 1f, Throttle = 1f }; fake.Connected = true;
+    engine.Start();
+    True(WaitFor(() => nb.Last.Throttle == 1f));
+    engine.Dispose();
+    True(nb.Disposed, "disposed"); True(nb.Last.Throttle == 0f && nb.Last.Steering == 0f, "neutral sent before dispose");
+});
+Test("applying a config persists it", () =>
+{
+    var dir = Path.Combine(Path.GetTempPath(), "wb-test-" + Guid.NewGuid().ToString("N"));
+    var store = new ConfigStore(Path.Combine(dir, "config.json"));
+    var engine = new BridgeEngine(fake, (k, c) => new NullBackend("x"), store, BridgeConfig.CreateDefault());
+    var cfg = engine.GetConfig(); cfg.Steering.Gamma = 1.7; engine.ApplyConfig(cfg);
+    Near(store.Load().Steering.Gamma, 1.7); True(engine.GetStatus().SaveError == "");
+    Directory.Delete(dir, true);
+});
+
+Console.WriteLine($"\n{passed} passed, {failed} failed");
+return failed == 0 ? 0 : 1;
+
+sealed class FakeSource : IWheelSource
+{
+    private volatile bool _connected;
+    private WheelState _state;
+    private readonly object _l = new();
+    public bool Connected { get => _connected; set => _connected = value; }
+    public WheelState State { get { lock (_l) return _state; } set { lock (_l) _state = value; } }
+    public DeviceInfo? Device => new DeviceInfo { Name = "fake" };
+    public bool TryRead(out WheelState state) { state = State; return _connected; }
+    public void Dispose() { }
+}
+
+sealed class ThrowOnce : IOutputBackend
+{
+    public string Description => "throws";
+    public void Send(in OutputState state) { if (state.Throttle > 0) throw new InvalidOperationException("device vanished"); }
+    public void Dispose() { }
+}
+
+sealed class TrackingBackend : IOutputBackend
+{
+    public string Description => "tracking";
+    public OutputState Last; public bool Disposed;
+    public void Send(in OutputState state) { Last = state; }
+    public void Dispose() { Disposed = true; }
+}

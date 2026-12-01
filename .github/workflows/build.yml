@@ -1,0 +1,40 @@
+name: build
+
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+
+jobs:
+  # The real target: compiles the Windows-only code (Windows.Gaming.Input, vJoy, ViGEm), runs the tests,
+  # and produces a self-contained WheelBridge.exe.
+  windows:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: 8.0.x
+      - name: Build (Windows target)
+        run: dotnet build WheelBridge.sln -c Release
+      - name: Tests
+        run: dotnet run --project tests/WheelBridge.Tests -c Release --no-build
+      - name: Publish single-file exe
+        shell: pwsh
+        run: ./scripts/build.ps1
+      - uses: actions/upload-artifact@v4
+        with:
+          name: WheelBridge-win-x64
+          path: dist/WheelBridge.exe
+          if-no-files-found: error
+
+  # Fast platform-neutral check: Core, engine, tests, and the hardware-free host build.
+  linux:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: 8.0.x
+      - run: dotnet build WheelBridge.sln -c Release
+      - run: dotnet run --project tests/WheelBridge.Tests -c Release --no-build

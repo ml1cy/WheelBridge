@@ -1,0 +1,35 @@
+<Project Sdk="Microsoft.NET.Sdk.Web">
+
+  <!--
+    On Windows this targets the Windows 10 SDK (needed for Windows.Gaming.Input) and pulls in the
+    ViGEm client. On any other OS it builds a hardware-free version (simulated wheel, dry-run output)
+    that is useful for developing and testing the UI and engine.
+  -->
+  <PropertyGroup>
+    <TargetFramework Condition="'$(OS)' != 'Windows_NT'">net8.0</TargetFramework>
+    <TargetFramework Condition="'$(OS)' == 'Windows_NT'">net8.0-windows10.0.19041.0</TargetFramework>
+    <OutputType Condition="'$(OS)' == 'Windows_NT'">WinExe</OutputType>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <Nullable>enable</Nullable>
+    <LangVersion>12</LangVersion>
+    <AssemblyName>WheelBridge</AssemblyName>
+    <RootNamespace>WheelBridge.Host</RootNamespace>
+    <InvariantGlobalization>true</InvariantGlobalization>
+    <SatelliteResourceLanguages>en</SatelliteResourceLanguages>
+    <DefineConstants Condition="'$(OS)' == 'Windows_NT'">$(DefineConstants);WB_WINDOWS</DefineConstants>
+  </PropertyGroup>
+
+  <ItemGroup Condition="'$(OS)' != 'Windows_NT'">
+    <Compile Remove="Windows\**" />
+  </ItemGroup>
+
+  <ItemGroup Condition="'$(OS)' == 'Windows_NT'">
+    <PackageReference Include="Nefarius.ViGEm.Client" Version="1.21.256" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <EmbeddedResource Include="ui\index.html" LogicalName="index.html" />
+    <ProjectReference Include="..\WheelBridge.Core\WheelBridge.Core.csproj" />
+  </ItemGroup>
+
+</Project>

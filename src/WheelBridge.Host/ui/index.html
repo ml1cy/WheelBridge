@@ -1,0 +1,453 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>WheelBridge</title>
+<style>
+  :root {
+    --bg: #0e1116;
+    --panel: #161b22;
+    --panel-2: #1c232c;
+    --line: #2a323d;
+    --text: #e6edf3;
+    --muted: #8b97a5;
+    --accent: #ff4d2e;       /* brake-light red */
+    --accent-2: #3fb6ff;     /* output / virtual device */
+    --ok: #3ecf8e;
+    --warn: #f5b942;
+    --bad: #ff6b6b;
+    --radius: 10px;
+    --mono: ui-monospace, "SF Mono", "Cascadia Mono", Consolas, monospace;
+  }
+  @media (prefers-color-scheme: light) {
+    :root:not([data-theme="dark"]) {
+      --bg: #f3f5f8; --panel: #ffffff; --panel-2: #eef1f5; --line: #d8dee6;
+      --text: #14181d; --muted: #5d6875; --accent: #e03a1c; --accent-2: #0a7fcf;
+      --ok: #178a5c; --warn: #a96f00; --bad: #c8321f;
+    }
+  }
+  * { box-sizing: border-box; }
+  html { color-scheme: dark light; }
+  body {
+    margin: 0; background: var(--bg); color: var(--text);
+    font: 14px/1.45 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+  }
+  .wrap { max-width: 1080px; margin: 0 auto; padding: 0 16px 48px; }
+  header {
+    display: flex; flex-wrap: wrap; align-items: center; gap: 12px 20px;
+    padding: 18px 0 14px; border-bottom: 1px solid var(--line); margin-bottom: 18px;
+  }
+  .brand { display: flex; align-items: baseline; gap: 10px; margin-right: auto; }
+  .brand h1 { font-size: 20px; margin: 0; letter-spacing: .02em; }
+  .brand h1 b { color: var(--accent); }
+  .brand span { color: var(--muted); font-size: 12px; }
+  .chip {
+    display: inline-flex; align-items: center; gap: 8px; padding: 6px 12px; border-radius: 999px;
+    background: var(--panel); border: 1px solid var(--line); font-size: 13px; max-width: 100%;
+  }
+  .chip small { color: var(--muted); font-family: var(--mono); font-size: 11px; }
+  .dot { width: 9px; height: 9px; border-radius: 50%; background: var(--muted); flex: none; }
+  .dot.ok { background: var(--ok); box-shadow: 0 0 8px var(--ok); }
+  .dot.warn { background: var(--warn); }
+  .dot.bad { background: var(--bad); }
+  .switch { display: inline-flex; align-items: center; gap: 8px; cursor: pointer; user-select: none; }
+  .switch input { position: absolute; opacity: 0; pointer-events: none; }
+  .switch .track { width: 38px; height: 22px; border-radius: 999px; background: var(--line); position: relative; transition: background .15s; }
+  .switch .track::after { content: ""; position: absolute; top: 3px; left: 3px; width: 16px; height: 16px; border-radius: 50%; background: #fff; transition: transform .15s; }
+  .switch input:checked + .track { background: var(--ok); }
+  .switch input:checked + .track::after { transform: translateX(16px); }
+  .switch input:focus-visible + .track { outline: 2px solid var(--accent-2); outline-offset: 2px; }
+
+  .banner { display: none; margin-bottom: 14px; padding: 10px 14px; border-radius: var(--radius); background: color-mix(in srgb, var(--bad) 18%, var(--panel)); border: 1px solid var(--bad); }
+  .banner.show { display: block; }
+
+  section { background: var(--panel); border: 1px solid var(--line); border-radius: var(--radius); padding: 16px; margin-bottom: 16px; }
+  section > h2 { margin: 0 0 12px; font-size: 13px; letter-spacing: .08em; text-transform: uppercase; color: var(--muted); font-weight: 600; }
+  .grid { display: grid; gap: 16px; }
+  .two { grid-template-columns: 1fr 1fr; }
+  @media (max-width: 760px) { .two { grid-template-columns: 1fr; } }
+  @media (max-width: 520px) {
+    .meter { grid-template-columns: 70px 1fr; }
+    .meter .vals { grid-column: 2; text-align: left; margin-top: -4px; }
+    .axis-body { grid-template-columns: 1fr; }
+    canvas { width: 100%; height: auto; aspect-ratio: 1; max-width: 200px; }
+  }
+  .hint { color: var(--muted); font-size: 12px; margin: 6px 0 0; }
+
+  /* live meters */
+  .meter { display: grid; grid-template-columns: 84px 1fr 120px; align-items: center; gap: 10px; margin: 8px 0; }
+  .meter label { color: var(--muted); }
+  .meter .vals { font-family: var(--mono); font-size: 12px; color: var(--muted); text-align: right; }
+  .bar { position: relative; height: 14px; background: var(--panel-2); border-radius: 7px; overflow: hidden; border: 1px solid var(--line); }
+  .bar .fill { position: absolute; top: 0; bottom: 0; left: 0; background: var(--accent-2); }
+  .bar.steer .fill { left: 50%; width: 0; }
+  .bar .raw { position: absolute; top: 0; bottom: 0; width: 2px; background: var(--accent); }
+  .bar .mid { position: absolute; top: 0; bottom: 0; left: 50%; width: 1px; background: var(--line); }
+  .legend { display: flex; gap: 16px; font-size: 12px; color: var(--muted); margin-top: 6px; }
+  .legend i { display: inline-block; width: 10px; height: 10px; border-radius: 2px; margin-right: 6px; vertical-align: -1px; }
+
+  .btns { display: grid; grid-template-columns: repeat(auto-fill, minmax(104px, 1fr)); gap: 6px; margin-top: 8px; }
+  .btn-chip { font-family: var(--mono); font-size: 11px; padding: 5px 8px; border-radius: 6px; background: var(--panel-2); border: 1px solid var(--line); color: var(--muted); transition: background .06s, color .06s; }
+  .btn-chip.on { background: var(--accent); border-color: var(--accent); color: #fff; }
+
+  /* output choice */
+  .choices { display: grid; gap: 8px; }
+  .choice { display: flex; gap: 10px; padding: 10px 12px; border: 1px solid var(--line); border-radius: 8px; cursor: pointer; background: var(--panel-2); }
+  .choice:has(input:checked) { border-color: var(--accent-2); background: color-mix(in srgb, var(--accent-2) 12%, var(--panel-2)); }
+  .choice input { margin-top: 3px; accent-color: var(--accent-2); }
+  .choice b { display: block; }
+  .choice span { color: var(--muted); font-size: 12px; }
+  .status-box { padding: 10px 12px; border-radius: 8px; background: var(--panel-2); border: 1px solid var(--line); margin-top: 12px; display: flex; gap: 10px; align-items: flex-start; }
+  .status-box .dot { margin-top: 5px; }
+  .field { display: flex; align-items: center; gap: 10px; margin-top: 12px; }
+  select, input[type="number"] {
+    background: var(--panel-2); color: var(--text); border: 1px solid var(--line); border-radius: 6px; padding: 5px 8px; font: inherit;
+  }
+
+  /* axis cards */
+  .axis { border: 1px solid var(--line); border-radius: 8px; background: var(--panel-2); padding: 12px; }
+  .axis h3 { margin: 0 0 8px; font-size: 14px; display: flex; align-items: center; gap: 10px; }
+  .axis h3 label { margin-left: auto; font-weight: 400; color: var(--muted); font-size: 12px; display: flex; gap: 6px; align-items: center; }
+  .axis-body { display: grid; grid-template-columns: 132px 1fr; gap: 14px; align-items: start; }
+  canvas { width: 132px; height: 132px; border-radius: 6px; background: var(--panel); border: 1px solid var(--line); }
+  .sl { display: grid; grid-template-columns: 1fr 52px; gap: 2px 8px; align-items: center; margin-bottom: 6px; }
+  .sl label { grid-column: 1 / -1; font-size: 12px; color: var(--muted); }
+  .sl output { font-family: var(--mono); font-size: 12px; text-align: right; }
+  input[type="range"] { width: 100%; accent-color: var(--accent); }
+  details.axis summary { cursor: pointer; font-weight: 600; }
+  details.axis[open] summary { margin-bottom: 10px; }
+
+  /* mapping table */
+  table { width: 100%; border-collapse: collapse; }
+  th, td { text-align: left; padding: 5px 8px; border-bottom: 1px solid var(--line); }
+  th { font-size: 12px; color: var(--muted); font-weight: 600; }
+  td.name { font-family: var(--mono); font-size: 12px; }
+  td.name .dot { display: inline-block; margin-right: 8px; }
+  tr.on td { background: color-mix(in srgb, var(--accent) 18%, transparent); }
+
+  footer { display: flex; flex-wrap: wrap; gap: 12px 20px; align-items: center; color: var(--muted); font-size: 12px; margin-top: 8px; }
+  footer code { font-family: var(--mono); }
+  button { font: inherit; color: var(--text); background: var(--panel-2); border: 1px solid var(--line); padding: 6px 12px; border-radius: 6px; cursor: pointer; }
+  button:hover { border-color: var(--muted); }
+  #saved.err { color: var(--bad); }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <header>
+    <div class="brand"><h1>Wheel<b>Bridge</b></h1><span>Xbox wheel &rarr; any PC game</span></div>
+    <div class="chip" id="wheelChip"><i class="dot"></i><span id="wheelText">Looking for wheel…</span><small id="wheelIds"></small></div>
+    <div class="chip" id="outChip"><i class="dot"></i><span id="outText">Output</span></div>
+    <label class="switch" title="Turn the virtual device on or off"><input type="checkbox" id="enabled"><span class="track"></span><span>Bridge on</span></label>
+  </header>
+
+  <div class="banner" id="offline">Lost contact with the WheelBridge engine. Is it still running? This page will reconnect by itself.</div>
+
+  <section>
+    <h2>Live input</h2>
+    <div class="meter"><label>Steering</label><div class="bar steer" id="barSteer"><div class="mid"></div><div class="fill"></div><div class="raw"></div></div><div class="vals" id="valSteer"></div></div>
+    <div class="meter"><label>Throttle</label><div class="bar" id="barThrottle"><div class="fill"></div><div class="raw"></div></div><div class="vals" id="valThrottle"></div></div>
+    <div class="meter"><label>Brake</label><div class="bar" id="barBrake"><div class="fill"></div><div class="raw"></div></div><div class="vals" id="valBrake"></div></div>
+    <div class="meter"><label>Clutch</label><div class="bar" id="barClutch"><div class="fill"></div><div class="raw"></div></div><div class="vals" id="valClutch"></div></div>
+    <div class="meter"><label>Handbrake</label><div class="bar" id="barHandbrake"><div class="fill"></div><div class="raw"></div></div><div class="vals" id="valHandbrake"></div></div>
+    <div class="legend"><span><i style="background:var(--accent)"></i>what the wheel reports</span><span><i style="background:var(--accent-2)"></i>what games receive</span><span id="hz"></span></div>
+    <div class="btns" id="liveButtons"></div>
+  </section>
+
+  <div class="grid two">
+    <section>
+      <h2>Output device</h2>
+      <div class="choices">
+        <label class="choice"><input type="radio" name="backend" value="VJoy"><div><b>Virtual wheel (vJoy)</b><span>A DirectInput device with real axes. Best for Assetto Corsa, NoHesi and most sims.</span></div></label>
+        <label class="choice"><input type="radio" name="backend" value="Xbox360"><div><b>Virtual Xbox 360 controller (ViGEm)</b><span>For games that only understand XInput gamepads. Steering is the left stick.</span></div></label>
+        <label class="choice"><input type="radio" name="backend" value="Off"><div><b>Off</b><span>Release the virtual device but keep this page live.</span></div></label>
+      </div>
+      <div class="field" id="vjoyField"><label for="vjoyDevice">vJoy device number</label>
+        <select id="vjoyDevice"></select></div>
+      <div class="status-box"><i class="dot" id="backendDot"></i><div id="backendMsg">…</div></div>
+    </section>
+
+    <section>
+      <h2>How it reaches your games</h2>
+      <p style="margin-top:0">WheelBridge reads the wheel the way Microsoft's own games do, then re-publishes it as a standard device that most other games understand.</p>
+      <p class="hint"><b>Assetto Corsa:</b> in its Controls settings (or Content Manager's), select the <i>vJoy Device</i>, then assign steering to the <i>X axis</i>, throttle to <i>Y</i> and brake to <i>Z</i> by moving each control on the wheel.</p>
+      <p class="hint">Force feedback is not available: the 458 Spider has no force-feedback motor, so the game cannot push back on the wheel.</p>
+      <p class="hint" id="ffbNote"></p>
+    </section>
+  </div>
+
+  <section>
+    <h2>Calibration</h2>
+    <div class="grid" id="axes"></div>
+  </section>
+
+  <section>
+    <h2>Buttons</h2>
+    <p class="hint" style="margin-top:0">Press a button on the wheel and its row lights up. Pick which vJoy button and which Xbox button it becomes.</p>
+    <table>
+      <thead><tr><th>Wheel button</th><th>vJoy button</th><th>Xbox button</th></tr></thead>
+      <tbody id="buttonRows"></tbody>
+    </table>
+  </section>
+
+  <footer>
+    <span id="saved">Loading…</span>
+    <button id="reset">Reset to defaults</button>
+    <span>Settings file: <code id="cfgPath"></code></span>
+  </footer>
+</div>
+
+<script>
+'use strict';
+const PHYS = ['PreviousGear','NextGear','DPadUp','DPadDown','DPadLeft','DPadRight',
+  'Button1','Button2','Button3','Button4','Button5','Button6','Button7','Button8',
+  'Button9','Button10','Button11','Button12','Button13','Button14','Button15','Button16'];
+const XBOX = [['None','—'],['A','A'],['B','B'],['X','X'],['Y','Y'],['LeftShoulder','LB'],['RightShoulder','RB'],
+  ['Start','Start / Menu'],['Back','Back / View'],['Guide','Guide'],['LeftThumb','Left stick click'],['RightThumb','Right stick click'],
+  ['DPadUp','D-pad up'],['DPadDown','D-pad down'],['DPadLeft','D-pad left'],['DPadRight','D-pad right']];
+
+const pct = v => (v * 100).toFixed(0) + '%';
+const spct = v => (v >= 0 ? '+' : '') + (v * 100).toFixed(1) + '%';
+const num2 = v => v.toFixed(2);
+
+const AXES = [
+  { key: 'steering', title: 'Steering', bipolar: true, always: true, sliders: [
+    ['range', 'Lock range: how much wheel rotation gives full lock', 0.1, 1, 0.01, pct],
+    ['trim', 'Centre trim', -0.25, 0.25, 0.005, spct],
+    ['deadzone', 'Deadzone', 0, 0.5, 0.005, pct],
+    ['saturation', 'Saturation (input that counts as full)', 0.5, 1, 0.005, pct],
+    ['gamma', 'Response curve (1 = linear)', 0.3, 3, 0.01, num2]] },
+  { key: 'throttle', title: 'Throttle', always: true, sliders: [
+    ['deadzone', 'Deadzone', 0, 0.5, 0.005, pct], ['saturation', 'Saturation', 0.5, 1, 0.005, pct], ['gamma', 'Response curve (1 = linear)', 0.3, 3, 0.01, num2]] },
+  { key: 'brake', title: 'Brake', always: true, sliders: [
+    ['deadzone', 'Deadzone', 0, 0.5, 0.005, pct], ['saturation', 'Saturation', 0.5, 1, 0.005, pct], ['gamma', 'Response curve (1 = linear)', 0.3, 3, 0.01, num2]] },
+  { key: 'clutch', title: 'Clutch', sliders: [
+    ['deadzone', 'Deadzone', 0, 0.5, 0.005, pct], ['saturation', 'Saturation', 0.5, 1, 0.005, pct], ['gamma', 'Response curve (1 = linear)', 0.3, 3, 0.01, num2]] },
+  { key: 'handbrake', title: 'Handbrake', sliders: [
+    ['deadzone', 'Deadzone', 0, 0.5, 0.005, pct], ['saturation', 'Saturation', 0.5, 1, 0.005, pct], ['gamma', 'Response curve (1 = linear)', 0.3, 3, 0.01, num2]] },
+];
+
+let cfg = null;
+let status = null;
+let saveTimer = null;
+const $ = id => document.getElementById(id);
+
+// ---------- calibration maths (mirrors WheelBridge.Core.Curves) ----------
+const clamp = (v, lo, hi) => Math.min(hi, Math.max(lo, v));
+function shapeUnit(x, dz, sat, gamma) {
+  x = clamp(x, 0, 1); dz = clamp(dz, 0, 0.9); sat = clamp(sat, dz + 0.05, 1);
+  if (x <= dz) return 0;
+  return Math.pow(clamp((x - dz) / (sat - dz), 0, 1), clamp(gamma, 0.2, 5));
+}
+function pedal(raw, a) {
+  raw = clamp(raw, 0, 1); if (a.invert) raw = 1 - raw;
+  return shapeUnit(raw, a.deadzone, a.saturation, a.gamma);
+}
+function steer(raw, a) {
+  let v = a.invert ? -raw : raw;
+  v = clamp((v + a.trim) / clamp(a.range, 0.1, 1), -1, 1);
+  const m = shapeUnit(Math.abs(v), a.deadzone, a.saturation, a.gamma);
+  return v < 0 ? -m : m;
+}
+
+// ---------- building the page ----------
+function buildAxes() {
+  const host = $('axes');
+  host.innerHTML = '';
+  for (const ax of AXES) {
+    const el = document.createElement(ax.always ? 'div' : 'details');
+    el.className = 'axis'; el.id = 'axis-' + ax.key;
+    const head = ax.always
+      ? `<h3>${ax.title}<label><input type="checkbox" data-path="${ax.key}.invert"> Invert</label></h3>`
+      : `<summary>${ax.title} <span class="hint" id="note-${ax.key}"></span></summary><h3 style="display:none"></h3>`;
+    const sliders = ax.sliders.map(([f, label, min, max, step]) => `
+      <div class="sl"><label for="c-${ax.key}-${f}">${label}</label>
+        <input type="range" id="c-${ax.key}-${f}" data-path="${ax.key}.${f}" min="${min}" max="${max}" step="${step}">
+        <output id="o-${ax.key}-${f}"></output></div>`).join('');
+    const invert = ax.always ? '' : `<label style="display:flex;gap:6px;margin-bottom:8px"><input type="checkbox" data-path="${ax.key}.invert"> Invert</label>`;
+    el.innerHTML = `${head}<div class="axis-body"><canvas width="264" height="264" id="cv-${ax.key}"></canvas><div>${invert}${sliders}</div></div>`;
+    host.appendChild(el);
+  }
+  host.addEventListener('input', onControl);
+  host.addEventListener('change', onControl);
+}
+
+function buildButtons() {
+  const live = $('liveButtons'); live.innerHTML = '';
+  const rows = $('buttonRows'); rows.innerHTML = '';
+  PHYS.forEach((name, i) => {
+    live.insertAdjacentHTML('beforeend', `<div class="btn-chip" id="lb-${i}">${name}</div>`);
+    const vj = ['<option value="0">—</option>'].concat(Array.from({ length: 32 }, (_, k) => `<option value="${k + 1}">${k + 1}</option>`)).join('');
+    const xb = XBOX.map(([v, l]) => `<option value="${v}">${l}</option>`).join('');
+    rows.insertAdjacentHTML('beforeend',
+      `<tr id="row-${i}"><td class="name"><i class="dot"></i>${name}</td>
+        <td><select data-map="vJoyButtons" data-name="${name}">${vj}</select></td>
+        <td><select data-map="xboxButtons" data-name="${name}">${xb}</select></td></tr>`);
+  });
+  $('buttonRows').addEventListener('change', e => {
+    const t = e.target; if (!t.dataset || !t.dataset.map) return;
+    cfg[t.dataset.map][t.dataset.name] = t.dataset.map === 'vJoyButtons' ? parseInt(t.value, 10) : t.value;
+    scheduleSave();
+  });
+  const dev = $('vjoyDevice');
+  dev.innerHTML = Array.from({ length: 16 }, (_, k) => `<option value="${k + 1}">${k + 1}</option>`).join('');
+}
+
+function getPath(path) { return path.split('.').reduce((o, k) => o[k], cfg); }
+function setPath(path, value) {
+  const keys = path.split('.'); const last = keys.pop();
+  keys.reduce((o, k) => o[k], cfg)[last] = value;
+}
+
+function onControl(e) {
+  const t = e.target; const path = t.dataset && t.dataset.path;
+  if (!path || !cfg) return;
+  if (t.type === 'checkbox') setPath(path, t.checked);
+  else {
+    const v = parseFloat(t.value); setPath(path, v);
+    const out = $('o-' + path.replace('.', '-')); const [k, f] = path.split('.');
+    const spec = AXES.find(a => a.key === k).sliders.find(s => s[0] === f);
+    if (out && spec) out.textContent = spec[5](v);
+  }
+  scheduleSave();
+}
+
+// Push the config into every control (after load or reset).
+function syncControls() {
+  for (const ax of AXES) {
+    for (const [f, , , , , fmt] of ax.sliders) {
+      const input = $(`c-${ax.key}-${f}`); const v = cfg[ax.key][f];
+      input.value = v; $(`o-${ax.key}-${f}`).textContent = fmt(v);
+    }
+    document.querySelector(`[data-path="${ax.key}.invert"]`).checked = !!cfg[ax.key].invert;
+  }
+  document.querySelectorAll('select[data-map]').forEach(s => {
+    const v = cfg[s.dataset.map][s.dataset.name]; s.value = String(v);
+  });
+  document.querySelectorAll('input[name="backend"]').forEach(r => r.checked = r.value === cfg.backend);
+  $('vjoyDevice').value = String(cfg.vJoyDevice);
+  $('enabled').checked = cfg.enabled;
+  $('vjoyField').style.display = cfg.backend === 'VJoy' ? 'flex' : 'none';
+}
+
+// ---------- saving ----------
+function scheduleSave() {
+  $('saved').textContent = 'Saving…'; $('saved').classList.remove('err');
+  clearTimeout(saveTimer);
+  saveTimer = setTimeout(save, 250);
+}
+async function save(keepalive) {
+  clearTimeout(saveTimer); saveTimer = null;
+  try {
+    const res = await fetch('/api/config', { method: 'PUT', keepalive: !!keepalive, headers: { 'Content-Type': 'application/json', 'X-WheelBridge': '1' }, body: JSON.stringify(cfg) });
+    if (!res.ok) throw new Error('HTTP ' + res.status);
+    $('saved').textContent = 'All changes saved'; $('saved').classList.remove('err');
+  } catch (err) {
+    $('saved').textContent = 'Could not save: ' + err.message; $('saved').classList.add('err');
+  }
+}
+async function loadConfig() {
+  cfg = await (await fetch('/api/config')).json();
+  syncControls();
+  $('saved').textContent = 'All changes saved';
+}
+
+// ---------- live drawing ----------
+function setBar(id, raw, out, bipolar) {
+  const bar = $(id), fill = bar.querySelector('.fill'), tick = bar.querySelector('.raw');
+  if (bipolar) {
+    const o = (clamp(out, -1, 1) + 1) / 2;
+    fill.style.left = Math.min(0.5, o) * 100 + '%'; fill.style.width = Math.abs(o - 0.5) * 100 + '%';
+    tick.style.left = ((clamp(raw, -1, 1) + 1) / 2) * 100 + '%';
+  } else {
+    fill.style.width = clamp(out, 0, 1) * 100 + '%';
+    tick.style.left = `calc(${clamp(raw, 0, 1) * 100}% - 1px)`;
+  }
+}
+
+function css(name) { return getComputedStyle(document.documentElement).getPropertyValue(name).trim(); }
+
+function drawCurve(ax) {
+  const cv = $('cv-' + ax.key); if (!cv || !cfg) return;
+  const g = cv.getContext('2d'); const W = cv.width, H = cv.height, pad = 14;
+  g.clearRect(0, 0, W, H);
+  const X = u => pad + u * (W - 2 * pad), Y = u => H - pad - u * (H - 2 * pad);
+  g.strokeStyle = css('--line'); g.lineWidth = 2;
+  g.strokeRect(pad, pad, W - 2 * pad, H - 2 * pad);
+  g.beginPath(); g.moveTo(X(0), Y(0)); g.lineTo(X(1), Y(1)); g.setLineDash([4, 6]); g.stroke(); g.setLineDash([]);
+  const a = cfg[ax.key]; const f = ax.bipolar ? (x => (steer(x * 2 - 1, a) + 1) / 2) : (x => pedal(x, a));
+  g.strokeStyle = css('--accent-2'); g.lineWidth = 3; g.beginPath();
+  for (let i = 0; i <= 120; i++) { const x = i / 120; const y = f(x); i ? g.lineTo(X(x), Y(y)) : g.moveTo(X(x), Y(y)); }
+  g.stroke();
+  if (status && status.wheelConnected) {
+    const raw = status.raw[ax.key]; const x = ax.bipolar ? (raw + 1) / 2 : raw;
+    g.fillStyle = css('--accent'); g.beginPath(); g.arc(X(clamp(x, 0, 1)), Y(clamp(f(clamp(x, 0, 1)), 0, 1)), 6, 0, 7); g.fill();
+  }
+}
+
+function render() {
+  const s = status; if (!s) return;
+  const dev = s.device;
+  $('wheelChip').querySelector('.dot').className = 'dot ' + (s.wheelConnected ? 'ok' : 'warn');
+  $('wheelText').textContent = s.wheelConnected ? (dev && dev.name || 'Wheel connected') : 'No wheel detected';
+  const hex = n => n.toString(16).toUpperCase().padStart(4, '0');
+  $('wheelIds').textContent = s.wheelConnected && dev && (dev.vendorId || dev.productId) ? `VID ${hex(dev.vendorId)} · PID ${hex(dev.productId)}` : '';
+  $('ffbNote').textContent = s.wheelConnected && dev ? (dev.hasForceFeedback ? 'Windows reports a force-feedback motor on this wheel (not used yet).' : 'Windows reports no force-feedback motor on this wheel.') : '';
+
+  const ok = s.backendOk;
+  $('outChip').querySelector('.dot').className = 'dot ' + (ok ? 'ok' : (s.backend === 'Off' ? '' : 'bad'));
+  $('outText').textContent = ok ? 'Output active' : (s.backend === 'Off' ? 'Output off' : 'Output not ready');
+  $('backendDot').className = 'dot ' + (ok ? 'ok' : (s.backend === 'Off' ? '' : 'bad'));
+  $('backendMsg').textContent = s.backendMessage;
+  $('hz').textContent = s.running ? `engine: ${s.loopHz.toFixed(0)} Hz` : 'engine stopped';
+  $('cfgPath').textContent = s.configPath || '(not saved)';
+  if (s.saveError) { $('saved').textContent = 'Could not write settings file: ' + s.saveError; $('saved').classList.add('err'); }
+
+  const r = s.raw, o = s.out;
+  const pairs = [['Steer', 'steering', true], ['Throttle', 'throttle', false], ['Brake', 'brake', false], ['Clutch', 'clutch', false], ['Handbrake', 'handbrake', false]];
+  for (const [id, k, bi] of pairs) {
+    setBar('bar' + id, r[k], o[k], bi);
+    $('val' + id).textContent = bi ? `${(r[k] * 100).toFixed(0)}% → ${(o[k] * 100).toFixed(0)}%` : `${pct(r[k])} → ${pct(o[k])}`;
+  }
+  for (const k of ['clutch', 'handbrake']) {
+    const has = k === 'clutch' ? r.hasClutch : r.hasHandbrake;
+    const note = $('note-' + k); if (note) note.textContent = s.wheelConnected && !has ? '(this wheel does not have one)' : '';
+  }
+  for (let i = 0; i < PHYS.length; i++) {
+    const on = (r.buttons >>> i & 1) === 1;
+    $('lb-' + i).classList.toggle('on', on);
+    const row = $('row-' + i); row.classList.toggle('on', on);
+    row.querySelector('.dot').className = 'dot' + (on ? ' ok' : '');
+  }
+  for (const ax of AXES) drawCurve(ax);
+}
+
+// ---------- wiring ----------
+function wire() {
+  document.querySelectorAll('input[name="backend"]').forEach(r => r.addEventListener('change', () => {
+    cfg.backend = r.value; $('vjoyField').style.display = cfg.backend === 'VJoy' ? 'flex' : 'none'; scheduleSave();
+  }));
+  $('vjoyDevice').addEventListener('change', e => { cfg.vJoyDevice = parseInt(e.target.value, 10); scheduleSave(); });
+  $('enabled').addEventListener('change', e => { cfg.enabled = e.target.checked; scheduleSave(); });
+  $('reset').addEventListener('click', async () => {
+    if (!confirm('Reset all settings (calibration, button mapping, output) to the defaults?')) return;
+    const res = await fetch('/api/config/reset', { method: 'POST', headers: { 'X-WheelBridge': '1' } });
+    cfg = await res.json(); syncControls(); $('saved').textContent = 'Reset to defaults';
+  });
+}
+
+function connectStream() {
+  const es = new EventSource('/api/stream');
+  es.onmessage = e => { status = JSON.parse(e.data); $('offline').classList.remove('show'); render(); };
+  es.onerror = () => { $('offline').classList.add('show'); };
+}
+
+// Do not lose a change made just before the tab is closed or reloaded.
+addEventListener('pagehide', () => { if (saveTimer) save(true); });
+
+buildAxes(); buildButtons(); wire();
+loadConfig().then(connectStream);
+</script>
+</body>
+</html>
