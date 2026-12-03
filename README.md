@@ -13,13 +13,11 @@ the wheel the way Microsoft's games do and re-publishes it as a virtual device t
                                       settings page  http://127.0.0.1:5885  <─┘
 ```
 
-> **Status: early development, not ready for everyday use.**
-> The engine, calibration, button mapping and settings page are tested, and the Windows build compiles in CI.
-> Reading the 458 Spider **works on real hardware** (probed 2026-12-02), but only when WheelBridge runs under the
-> Windows **SYSTEM** account: on Windows 11 25H2 the wheel is invisible to normal user programs. WheelBridge now
-> installs itself as a SYSTEM service (tested on a Windows test machine, **not yet with the wheel**), and vJoy and ViGEm
-> output works: the owner drives Assetto Corsa on NoHesi with it (2026-12-03). Still early: no calibration wizard
-> or dropout recovery yet. See [PLAN.md](PLAN.md) for the roadmap and [CLAUDE.md](CLAUDE.md) for exactly what has been verified.
+> **Status: early, but it drives Assetto Corsa on NoHesi** (2026-12-03, Thrustmaster 458 Spider).
+> On Windows 11 25H2 the wheel is invisible to normal user programs, so WheelBridge runs as a Windows **SYSTEM**
+> service and feeds a vJoy device. That path works end to end on real hardware. Not done yet: a calibration wizard,
+> recovery from unplug/sleep without a restart, and the Xbox 360 (ViGEm) output, which has never been run.
+> See [PLAN.md](PLAN.md) for the roadmap and [CLAUDE.md](CLAUDE.md) for exactly what has been verified.
 
 ## Use it
 
@@ -40,7 +38,9 @@ only needed for the Xbox 360 output; it is retired upstream (it still works, but
    `--uninstall`.
 4. On the page, check that your wheel appears at the top (with its USB IDs) and that the live bars move.
 5. In **Assetto Corsa** (or Content Manager), choose the *vJoy Device* and assign steering to the X axis, throttle
-   to Y and brake to Z by moving each control on the wheel.
+   to Y and brake to Z by moving each control on the wheel. Set AC's steering lock to your wheel's rotation (240° for
+   the 458 Spider). **NoHesi** uses AC's own controls: bind in AC/Content Manager, even if the NoHesi launcher's
+   screen does not list vJoy.
 
 The service's settings are saved to `%ProgramData%\WheelBridge\config.json` and its log to
 `%ProgramData%\WheelBridge\wheelbridge.log`. (Without the service, e.g. for development, WheelBridge runs as your user
@@ -108,7 +108,7 @@ From [PLAN.md](PLAN.md):
 
 ```bash
 dotnet build WheelBridge.sln
-dotnet run --project tests/WheelBridge.Tests                                    # 32 tests
+dotnet run --project tests/WheelBridge.Tests                                    # 36 tests
 dotnet run --project src/WheelBridge.Host -- --simulate --dry-run --open      # settings page with a fake wheel
 dotnet run --project src/WheelBridge.Host -- --probe --simulate --seconds 3   # probe with a fake wheel
 ```
