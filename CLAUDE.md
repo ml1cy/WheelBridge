@@ -92,7 +92,7 @@ cmdlets instead, which have neither limit.)
 | `Windows/*.cs` compile | **Compiles in CI** against the real Windows SDK and Nefarius.ViGEm.Client 1.21.256: 0 errors, 0 warnings (first run 2026-12-01). Compiling proves the API names and signatures exist, not that they behave as assumed. |
 | Published `WheelBridge.exe` starts and runs `--probe` | CI smoke test on `windows-latest`, with the simulated wheel and with the real `RacingWheelSource` (no wheel attached there). |
 | `RacingWheelSource` (reads the wheel) | **Reads the real 458 Spider, but only as LocalSystem** (2026-12-02 SYSTEM probe: detected in 90 ms, ~170 reports/s). As the normal or elevated user it sees no wheel. Ranges, pedals and all 12 buttons measured (22:07 session); `PhysButtons.Names` bit order confirmed. |
-| `VJoyBackend` (P/Invoke into `vJoyInterface.dll`) | **Acquires vJoy device 1 from the LocalSystem service on the owner's PC** (2026-12-03, `backendOk`, "vJoy device 1 (8 buttons)"): the P/Invoke surface loads and works from session 0. Not yet confirmed: that games / `joy.cpl` in the user session see the axes move. The owner's vJoy had vJoy's default 8 buttons, hence the 12-button default map (config v2). |
+| `VJoyBackend` (P/Invoke into `vJoyInterface.dll`) | **Acquires vJoy device 1 from the LocalSystem service on the owner's PC** (2026-12-03, `backendOk`, "vJoy device 1 (8 buttons)"): the P/Invoke surface loads and works from session 0. **Confirmed in the user session** (2026-12-03): vJoy Device is listed in `joy.cpl` and its axes move with the wheel, so wheel → service (session 0) → vJoy → user desktop works end to end. The owner's vJoy had vJoy's default 8 buttons, hence the 12-button default map (config v2). |
 | `Xbox360Backend` (Nefarius.ViGEm.Client 1.21.256) | **Never run.** API names from memory. |
 | `TimerResolution` (1 ms timer + opt-out of Win11 timer throttling) | **Works on hardware** (via `--probe`, which enables it): windowless as LocalSystem the loop holds 250 / 500 / 1000 Hz with p99 4.5 / 2.1 / 1.0 ms. Not yet checked in the engine's own process. |
 | `scripts/probe-session.ps1` (guided session) | **Run on hardware** (2026-12-02 22:07, LocalSystem mode): all steps produced live data, report matches the raw files. Self-elevates; each probe is a temporary SYSTEM scheduled task. Self-test `-Simulate -NoPrompt` passes. |
@@ -300,7 +300,8 @@ Milestone 0 is done except the subjective latency check against Forza (do it onc
 **Milestone 1** in [PLAN.md](PLAN.md), starting with:
 
 Done 2026-12-03: items 2 (service mode, **works on the owner's PC with the wheel and vJoy**) and 3 (`Waiting`). Next on
-hardware: confirm in `joy.cpl` that vJoy's axes/buttons move in the user session, then Assetto Corsa (checklist step 7).
+hardware: `joy.cpl` confirmed (vJoy listed and moving). Open: the owner's NoHesi launcher does not list the vJoy
+device (2026-12-03); checking whether AC / Content Manager's Controls page sees it (NoHesi uses AC's `controls.ini`).
 
 1. **Get a build environment on the owner's PC:** install the .NET 8 SDK (ask the owner first), then
    `dotnet build WheelBridge.sln` and `dotnet run --project tests/WheelBridge.Tests` (32 tests).
