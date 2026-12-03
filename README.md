@@ -16,9 +16,9 @@ the wheel the way Microsoft's games do and re-publishes it as a virtual device t
 > **Status: early development, not ready for everyday use.**
 > The engine, calibration, button mapping and settings page are tested, and the Windows build compiles in CI.
 > Reading the 458 Spider **works on real hardware** (probed 2026-12-02), but only when WheelBridge runs under the
-> Windows **SYSTEM** account: on Windows 11 25H2 the wheel is invisible to normal user programs. Running as a SYSTEM
-> service is the next milestone, so **the steps below do not drive a wheel yet**. vJoy and ViGEm output have not been
-> run. See [PLAN.md](PLAN.md) for the roadmap and [CLAUDE.md](CLAUDE.md) for exactly what has been verified.
+> Windows **SYSTEM** account: on Windows 11 25H2 the wheel is invisible to normal user programs. WheelBridge now
+> installs itself as a SYSTEM service (tested on a Windows test machine, **not yet with the wheel**), and vJoy and ViGEm
+> output have not been run yet, so treat the steps below as a test drive. See [PLAN.md](PLAN.md) for the roadmap and [CLAUDE.md](CLAUDE.md) for exactly what has been verified.
 
 ## Use it
 
@@ -32,14 +32,18 @@ only needed for the Xbox 360 output; it is retired upstream (it still works, but
    (no POV hats, no force feedback). Apply.
 2. Get `WheelBridge.exe`: download the `WheelBridge-win-x64` artifact from the latest successful run under the repo's
    **Actions** tab, or build it yourself with `scripts\build.ps1` (output in `dist\`).
-3. Run `WheelBridge.exe --open`. It runs in the background with no window and opens the settings page.
+3. Run `WheelBridge.exe --install` and approve the admin prompt. It copies itself to `C:\Program Files\WheelBridge`,
+   runs as a Windows service that starts with Windows, and opens the settings page. (A service is needed because
+   Windows 11 shows some Xbox wheels, including the 458 Spider, only to the SYSTEM account.) Later, double-clicking
+   `WheelBridge.exe` just opens the settings page. To update, run `--install` with the newer exe; to remove,
+   `--uninstall`.
 4. On the page, check that your wheel appears at the top (with its USB IDs) and that the live bars move.
 5. In **Assetto Corsa** (or Content Manager), choose the *vJoy Device* and assign steering to the X axis, throttle
    to Y and brake to Z by moving each control on the wheel.
 
-To start it at sign-in, run `scripts\autostart.ps1` (undo with `-Remove`). Re-open the page any time with
-`WheelBridge.exe --open`. Settings are saved to `%AppData%\WheelBridge\config.json` and logs to
-`%AppData%\WheelBridge\wheelbridge.log`.
+The service's settings are saved to `%ProgramData%\WheelBridge\config.json` and its log to
+`%ProgramData%\WheelBridge\wheelbridge.log`. (Without the service, e.g. for development, WheelBridge runs as your user
+with settings in `%AppData%\WheelBridge`; `scripts\autostart.ps1` starts that version at sign-in.)
 
 ## What you can tune
 

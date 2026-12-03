@@ -51,10 +51,11 @@ Physical button names/bit order live in `PhysButtons.Names` and **must match the
 
 ```bash
 dotnet build WheelBridge.sln
-dotnet run --project tests/WheelBridge.Tests                                  # 32 tests, all should pass
+dotnet run --project tests/WheelBridge.Tests                                  # 34 tests, all should pass
 dotnet run --project src/WheelBridge.Host -- --simulate --dry-run --open      # full UI with a fake wheel, no hardware
 dotnet run --project src/WheelBridge.Host -- --probe --simulate --seconds 3   # probe output with a fake wheel
 WheelBridge.exe --devices --out devices.jsonl                                 # Windows: every controller WGI lists, any type
+WheelBridge.exe --install    /    --uninstall                                 # Windows: the LocalSystem service (one UAC prompt)
 pwsh scripts/build.ps1                                                        # Windows: single-file dist/WheelBridge.exe
 ```
 
@@ -86,7 +87,7 @@ cmdlets instead, which have neither limit.)
 | Area | Status |
 |---|---|
 | Curves, mapper, config sanitising/round-trip, config store, engine (feeding, dedupe, hot config, backend swap, retry, neutral on unplug, shutdown) | **Tested** (unit tests) |
-| `LoopPacer`, `IntervalStats`, `Probe` (device/edge/change/rate/summary lines, unplug/replug) | **Tested** (unit tests, 32 in total) |
+| `LoopPacer`, `IntervalStats`, `Probe` (device/edge/change/rate/summary lines, unplug/replug, waiting readings) | **Tested** (unit tests, 34 in total) |
 | HTTP API, localhost/Origin/header guards, SSE stream, settings page (live bars, saving, flush on tab close, mobile layout) | **Tested** against a simulated wheel with a real browser (Playwright) |
 | `Windows/*.cs` compile | **Compiles in CI** against the real Windows SDK and Nefarius.ViGEm.Client 1.21.256: 0 errors, 0 warnings (first run 2026-12-01). Compiling proves the API names and signatures exist, not that they behave as assumed. |
 | Published `WheelBridge.exe` starts and runs `--probe` | CI smoke test on `windows-latest`, with the simulated wheel and with the real `RacingWheelSource` (no wheel attached there). |
@@ -95,7 +96,8 @@ cmdlets instead, which have neither limit.)
 | `Xbox360Backend` (Nefarius.ViGEm.Client 1.21.256) | **Never run.** API names from memory. |
 | `TimerResolution` (1 ms timer + opt-out of Win11 timer throttling) | **Works on hardware** (via `--probe`, which enables it): windowless as LocalSystem the loop holds 250 / 500 / 1000 Hz with p99 4.5 / 2.1 / 1.0 ms. Not yet checked in the engine's own process. |
 | `scripts/probe-session.ps1` (guided session) | **Run on hardware** (2026-12-02 22:07, LocalSystem mode): all steps produced live data, report matches the raw files. Self-elevates; each probe is a temporary SYSTEM scheduled task. Self-test `-Simulate -NoPrompt` passes. |
-| Host / engine running as a LocalSystem service | **Does not exist yet.** Required (see the key fact at the top); Milestone 1. |
+| Host / engine running as a LocalSystem service (`--install` / `--uninstall` / `--service`) | **Works on a CI Windows runner** (2026-12-03): installs to Program Files, runs as LocalSystem / auto start / restart on failure, serves the API with `hostMode: service`, config in `%ProgramData%\WheelBridge` locked to SYSTEM + Administrators (Users read-only, no inheritance), reinstall over the top and uninstall clean. **Not yet run on the owner's PC with the wheel.** |
+| Engine holds neutral until the wheel's first report (`WheelState.Waiting`, ts 0) | **Tested** (unit test); the 458 Spider's behaviour is from the hardware facts |
 | Assetto Corsa / NoHesi actually seeing and driving with it | **Not tried.** |
 
 ## First-run checklist (needs a Windows machine with the wheel)
@@ -216,6 +218,23 @@ while every control is still gets one empty reading (`ts` 0, all axes 0) and not
 started after the owner was already holding still, so they recorded only zeros. `probe-session.ps1` now starts
 measuring first, then says GO, and ignores `ts` 0 readings. The engine needs the same rule (Milestone 1).
 
+## Service mode (Milestone 1)
+
+`--install` (self-elevates) copies the running exe to `%ProgramFiles%\WheelBridge\`, registers service `WheelBridge`
+(LocalSystem, auto start, restart on failure) with binPath `"...\WheelBridge.exe" --service`, copies per-user settings
+over on first install, starts it and opens the page. Run it again with a newer exe to update. `--uninstall` stops and
+deletes it and removes the Program Files copy; settings stay. Code: `Host/Windows/ServiceSetup.cs`, `Program.cs`.
+
+- **Never point the service at a user-writable exe** (Downloads, the repo's `dist\`): any program could replace it and
+  run as SYSTEM. Only the Program Files copy is registered.
+- The service's data folder (`%ProgramData%\WheelBridge`: `config.json`, `wheelbridge.log`) is re-secured at every start
+  (SYSTEM + Administrators full, Users read). Any user can pre-create folders in %ProgramData%, so don't trust its ACL.
+- The HTTP API is now served by a SYSTEM process. Keep it to config and status: **never add an endpoint that takes a
+  file path, runs a program, or reads arbitrary files**, on top of keeping the existing guards.
+- The single-instance mutex is `Global\WheelBridge.Host`, so the service and a per-user copy never both drive vJoy.
+  Started by the person while the service answers, the exe only opens the page.
+- To read the service's log: `%ProgramData%\WheelBridge\wheelbridge.log` (readable without admin).
+
 ## Conventions
 
 - Keep **Core free of Windows and packages** so it stays testable anywhere. New hardware/OS code goes in
@@ -276,6 +295,9 @@ measuring first, then says GO, and ignores `ts` 0 readings. The engine needs the
 
 Milestone 0 is done except the subjective latency check against Forza (do it once the bridge drives a game). Next is
 **Milestone 1** in [PLAN.md](PLAN.md), starting with:
+
+Done 2026-12-03: items 2 (service mode, verified in CI; needs the owner's PC test) and 3 (`Waiting`). Next on hardware:
+install vJoy, `WheelBridge.exe --install`, check the page shows the wheel moving and `joy.cpl` shows vJoy moving.
 
 1. **Get a build environment on the owner's PC:** install the .NET 8 SDK (ask the owner first), then
    `dotnet build WheelBridge.sln` and `dotnet run --project tests/WheelBridge.Tests` (32 tests).

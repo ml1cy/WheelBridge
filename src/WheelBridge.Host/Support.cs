@@ -24,7 +24,7 @@ internal sealed class Options
     public string Url => $"http://127.0.0.1:{Port}/";
 
     /// <summary>Where settings and the log live: per machine for the service, per user otherwise.</summary>
-    public string DataDir => Service
+    public string DataDir => Service || Install || Uninstall
         ? Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.CommonApplicationData), "WheelBridge")
         : Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData), "WheelBridge");
 
