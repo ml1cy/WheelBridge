@@ -98,7 +98,7 @@ cmdlets instead, which have neither limit.)
 | `scripts/probe-session.ps1` (guided session) | **Run on hardware** (2026-12-02 22:07, LocalSystem mode): all steps produced live data, report matches the raw files. Self-elevates; each probe is a temporary SYSTEM scheduled task. Self-test `-Simulate -NoPrompt` passes. |
 | Host / engine running as a LocalSystem service (`--install` / `--uninstall` / `--service`) | **Works on a CI Windows runner** (2026-12-03): installs to Program Files, runs as LocalSystem / auto start / restart on failure, serves the API with `hostMode: service`, config in `%ProgramData%\WheelBridge` locked to SYSTEM + Administrators (Users read-only, no inheritance), reinstall over the top and uninstall clean. **Works on the owner's PC with the wheel** (2026-12-03): status showed `hostMode: service`, wheel connected with live timestamps, engine at 250 Hz, vJoy backend OK. |
 | Engine holds neutral until the wheel's first report (`WheelState.Waiting`, ts 0) | **Tested** (unit test); the 458 Spider's behaviour is from the hardware facts |
-| Assetto Corsa / NoHesi actually seeing and driving with it | **Not tried.** |
+| Assetto Corsa / NoHesi actually seeing and driving with it | **Works** (2026-12-03): the owner drives on NoHesi with the vJoy device. The NoHesi launcher's own screen did not list vJoy at first; binding through AC's controls (which NoHesi uses) worked. Not yet done: the 20+ minute acceptance session (no dropouts, full lock, full pedal travel, every button bindable). |
 
 ## First-run checklist (needs a Windows machine with the wheel)
 
@@ -296,24 +296,18 @@ deletes it and removes the Program Files copy; settings stay. Code: `Host/Window
 
 ## Next steps
 
-Milestone 0 is done except the subjective latency check against Forza (do it once the bridge drives a game). Next is
-**Milestone 1** in [PLAN.md](PLAN.md), starting with:
+Milestone 0 is done except the subjective latency check against Forza. **Milestone 1 status (2026-12-03):** the
+LocalSystem service, the `Waiting` rule and the 12-button vJoy map are done, and the owner drives NoHesi through vJoy.
+Remaining, in order:
 
-Done 2026-12-03: items 2 (service mode, **works on the owner's PC with the wheel and vJoy**) and 3 (`Waiting`). Next on
-hardware: `joy.cpl` confirmed (vJoy listed and moving). Open: the owner's NoHesi launcher does not list the vJoy
-device (2026-12-03); checking whether AC / Content Manager's Controls page sees it (NoHesi uses AC's `controls.ini`).
-
-1. **Get a build environment on the owner's PC:** install the .NET 8 SDK (ask the owner first), then
-   `dotnet build WheelBridge.sln` and `dotnet run --project tests/WheelBridge.Tests` (32 tests).
-2. **Run the engine as a LocalSystem service.** Proposed split: a Windows service (LocalSystem, auto start) hosting
-   `RacingWheelSource` → `BridgeEngine` → vJoy/ViGEm and the existing localhost HTTP API/UI on 127.0.0.1:5885; the
-   existing per-user exe becomes the tray/launcher that opens the page and shows status from `/api/status`. Keep the HTTP
-   guards exactly as they are (a SYSTEM process controlling input devices is a juicier target). Config moves from
-   `%AppData%` (per user) to `%ProgramData%\WheelBridge`. Check that vJoy feeding and ViGEm work from session 0 (both are
-   kernel-level, so expected yes, but unverified). This also reshapes Milestone 2 (tray = separate user-session process).
-3. **Treat `Timestamp == 0` as "no data yet"** in `RacingWheelSource`/`BridgeEngine`: hold neutral output and don't count
-   it as a fresh report. Add a unit test with a fake source that starts with ts 0.
-4. **Default calibration from the measured facts:** 240° lock to lock (tell the user AC's steer lock = 240), centre trim
-   for the ~-0.03..-0.06 rest offset (the calibration wizard should capture it per wheel). Pedals need no deadzone at rest
-   (exactly 0) and reach exactly 1.0.
-5. Then vJoy (checklist step 5) and Assetto Corsa (step 7).
+1. **Acceptance session:** the owner drives NoHesi for 20+ minutes; collect any dropouts (check
+   `%ProgramData%\WheelBridge\wheelbridge.log`), whether full lock and full pedal travel are reached, and how the feel
+   compares with Forza (the Milestone 0 latency check).
+2. **Calibration wizard** in the settings page (centre, full left/right, each pedal released/floored), stored per wheel,
+   plus wheel rotation in degrees (240 for the 458 Spider) and the matching AC steer lock shown to the user. The rest
+   offset varies per re-centre (-0.03..-0.09), so offer a small steering deadzone rather than relying on trim alone.
+3. **vJoy setup check** with a fix-it message (installed? device has X/Y/Z? at least 12 buttons?) and a short AC /
+   Content Manager / NoHesi binding guide in the README (bind in AC's Controls; NoHesi uses AC's `controls.ini`).
+4. **Dropouts:** survive unplug/replug, sleep/resume and vJoy being grabbed by another app without a restart; watchdog
+   that re-acquires the wheel if readings stop changing while it is reported; log every reconnect.
+5. Build environment on the owner's PC (.NET 8 SDK, ask first) is optional: CI artifacts have been enough so far.

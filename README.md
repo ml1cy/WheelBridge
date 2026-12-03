@@ -18,7 +18,8 @@ the wheel the way Microsoft's games do and re-publishes it as a virtual device t
 > Reading the 458 Spider **works on real hardware** (probed 2026-12-02), but only when WheelBridge runs under the
 > Windows **SYSTEM** account: on Windows 11 25H2 the wheel is invisible to normal user programs. WheelBridge now
 > installs itself as a SYSTEM service (tested on a Windows test machine, **not yet with the wheel**), and vJoy and ViGEm
-> output have not been run yet, so treat the steps below as a test drive. See [PLAN.md](PLAN.md) for the roadmap and [CLAUDE.md](CLAUDE.md) for exactly what has been verified.
+> output works: the owner drives Assetto Corsa on NoHesi with it (2026-12-03). Still early: no calibration wizard
+> or dropout recovery yet. See [PLAN.md](PLAN.md) for the roadmap and [CLAUDE.md](CLAUDE.md) for exactly what has been verified.
 
 ## Use it
 
