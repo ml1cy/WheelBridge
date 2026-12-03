@@ -21,6 +21,12 @@ public sealed class EngineStatus
     public string SaveError { get; set; } = "";
     /// <summary>"service" (LocalSystem Windows service) or "user" (started by the person).</summary>
     public string HostMode { get; set; } = "user";
+    /// <summary>"VVVV:PPPP" of the wheel in use (the calibration key), or "".</summary>
+    public string WheelKey { get; set; } = "";
+    /// <summary>A saved calibration is being applied to this wheel.</summary>
+    public bool Calibrated { get; set; }
+    /// <summary>Lock-to-lock rotation WheelBridge knows for this wheel model, or 0.</summary>
+    public int KnownRotationDegrees { get; set; }
 }
 
 /// <summary>
@@ -77,7 +83,7 @@ public sealed class BridgeEngine : IDisposable
         lock (_gate)
         {
             _config = clean;
-            _mapper = new Mapper(clean);
+            _mapper = new Mapper(clean, _mapper.WheelKey);
         }
         Persist(clean);
         return clean.Clone();
@@ -104,6 +110,7 @@ public sealed class BridgeEngine : IDisposable
         var device = _source.Device;
         lock (_gate)
         {
+            var key = _connected ? _mapper.WheelKey : "";
             return new EngineStatus
             {
                 Running = _thread is { IsAlive: true },
@@ -120,6 +127,9 @@ public sealed class BridgeEngine : IDisposable
                 ConfigPath = _store?.Path ?? "",
                 SaveError = _saveError,
                 HostMode = HostMode,
+                WheelKey = key,
+                Calibrated = _config.CalibrationFor(key) != null,
+                KnownRotationDegrees = KnownWheels.Rotation(key),
             };
         }
     }
@@ -210,6 +220,20 @@ public sealed class BridgeEngine : IDisposable
             }
 
             bool connected = _source.TryRead(out var raw);
+
+            // Each wheel model has its own calibration: rebuild the mapper when a different wheel appears.
+            if (connected)
+            {
+                var key = BridgeConfig.WheelKey(_source.Device);
+                if (key != mapper.WheelKey)
+                {
+                    lock (_gate)
+                    {
+                        if (_mapper.WheelKey != key) _mapper = new Mapper(_config, key);
+                        mapper = _mapper;
+                    }
+                }
+            }
             // Neutral (default) when unplugged or when the wheel has not reported yet: mapping its placeholder zeros
             // would apply trim and pedal inversion to input that does not exist.
             bool waiting = connected && raw.Waiting;

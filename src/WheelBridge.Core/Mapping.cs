@@ -16,6 +16,25 @@ public static class Curves
         return (float)Math.Pow(t, g);
     }
 
+    /// <summary>
+    /// Wheel calibration: raw steering to -1..1 around the measured centre (each side scaled to its own end stop),
+    /// raw pedals to 0..1 between the measured released and floored values.
+    /// </summary>
+    public static float CalibrateSteer(float raw, WheelCalibration c)
+    {
+        if (float.IsNaN(raw)) return 0;
+        double v = raw < c.SteerCentre
+            ? (raw - c.SteerCentre) / (c.SteerCentre - c.SteerLeft)
+            : (raw - c.SteerCentre) / (c.SteerRight - c.SteerCentre);
+        return (float)Math.Clamp(v, -1, 1);
+    }
+
+    public static float CalibratePedal(float raw, double min, double max)
+    {
+        if (float.IsNaN(raw)) return 0;
+        return (float)Math.Clamp((raw - min) / (max - min), 0, 1);
+    }
+
     /// <summary>Pedal: 0..1 in, 0..1 out.</summary>
     public static float Pedal(float raw, AxisConfig c)
     {
@@ -40,13 +59,19 @@ public static class Curves
 public sealed class Mapper
 {
     private readonly BridgeConfig _c;
+    private readonly WheelCalibration? _cal;
+
+    /// <summary>The wheel this mapper was built for (selects the calibration).</summary>
+    public string WheelKey { get; }
     private readonly int[] _vjoy = new int[PhysButtons.Count];
     private readonly XboxButton[] _xbox = new XboxButton[PhysButtons.Count];
 
     /// <summary>The config must not be modified after it is passed in.</summary>
-    public Mapper(BridgeConfig config)
+    public Mapper(BridgeConfig config, string wheelKey = "")
     {
         _c = config;
+        WheelKey = wheelKey;
+        _cal = config.CalibrationFor(wheelKey);
         for (int i = 0; i < PhysButtons.Count; i++)
         {
             var name = PhysButtons.Names[i];
@@ -55,8 +80,15 @@ public sealed class Mapper
         }
     }
 
-    public OutputState Map(in WheelState s)
+    public OutputState Map(in WheelState input)
     {
+        var s = input;
+        if (_cal != null)
+        {
+            s.Steering = Curves.CalibrateSteer(s.Steering, _cal);
+            s.Throttle = Curves.CalibratePedal(s.Throttle, _cal.ThrottleMin, _cal.ThrottleMax);
+            s.Brake = Curves.CalibratePedal(s.Brake, _cal.BrakeMin, _cal.BrakeMax);
+        }
         var o = new OutputState
         {
             Steering = Curves.Steer(s.Steering, _c.Steering),

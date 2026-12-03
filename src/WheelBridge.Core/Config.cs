@@ -61,6 +61,49 @@ public sealed class SteeringConfig : AxisConfig
     }
 }
 
+/// <summary>
+/// What one physical wheel actually reports at its end stops, measured by the calibration wizard. Applied to the raw
+/// reading before the curves, so the curves always see a clean -1..1 / 0..1. Raw values; pedal inversion comes after.
+/// </summary>
+public sealed class WheelCalibration
+{
+    /// <summary>Raw steering at full left lock (-1..-0.2).</summary>
+    public double SteerLeft { get; set; } = -1;
+    /// <summary>Raw steering where the wheel rests when let go (-0.3..0.3). Becomes output 0.</summary>
+    public double SteerCentre { get; set; }
+    /// <summary>Raw steering at full right lock (0.2..1).</summary>
+    public double SteerRight { get; set; } = 1;
+    public double ThrottleMin { get; set; }
+    public double ThrottleMax { get; set; } = 1;
+    public double BrakeMin { get; set; }
+    public double BrakeMax { get; set; } = 1;
+    /// <summary>Physical lock-to-lock rotation in degrees, or 0 if unknown. Only used to tell the person the game's steering lock.</summary>
+    public int RotationDegrees { get; set; }
+
+    internal void Clamp()
+    {
+        SteerLeft = AxisConfig.Fix(SteerLeft, -1, -0.2, -1);
+        SteerRight = AxisConfig.Fix(SteerRight, 0.2, 1, 1);
+        SteerCentre = AxisConfig.Fix(SteerCentre, -0.3, 0.3, 0);
+        ThrottleMin = AxisConfig.Fix(ThrottleMin, 0, 0.5, 0);
+        ThrottleMax = AxisConfig.Fix(ThrottleMax, ThrottleMin + 0.2, 1, 1);
+        BrakeMin = AxisConfig.Fix(BrakeMin, 0, 0.5, 0);
+        BrakeMax = AxisConfig.Fix(BrakeMax, BrakeMin + 0.2, 1, 1);
+        RotationDegrees = RotationDegrees <= 0 ? 0 : Math.Clamp(RotationDegrees, 90, 2520);
+    }
+}
+
+/// <summary>Facts about specific wheels, keyed by <see cref="BridgeConfig.WheelKey"/>.</summary>
+public static class KnownWheels
+{
+    /// <summary>Lock-to-lock rotation in degrees, or 0 if not known.</summary>
+    public static int Rotation(string key) => key switch
+    {
+        "044F:B671" => 240, // Thrustmaster Ferrari 458 Spider (measured, matches Thrustmaster's spec)
+        _ => 0,
+    };
+}
+
 public sealed class BridgeConfig
 {
     /// <summary>2: default vJoy button map packs the 12 buttons real wheels have into vJoy 1..12.</summary>
@@ -90,6 +133,21 @@ public sealed class BridgeConfig
 
     /// <summary>Physical button name to an <see cref="XboxButton"/> name, or "None".</summary>
     public Dictionary<string, string> XboxButtons { get; set; } = DefaultXboxButtons();
+
+    /// <summary>Per-wheel calibration, keyed by <see cref="WheelKey"/> ("VVVV:PPPP", upper-case hex).</summary>
+    public Dictionary<string, WheelCalibration> Calibrations { get; set; } = new();
+
+    public const int MaxCalibrations = 32;
+
+    /// <summary>"044F:B671" for a device, or "" when there is none.</summary>
+    public static string WheelKey(DeviceInfo? d) => d == null ? "" : $"{d.VendorId & 0xFFFF:X4}:{d.ProductId & 0xFFFF:X4}";
+
+    private static bool IsWheelKey(string? k) =>
+        k is { Length: 9 } && k[4] == ':' && k.Where((c, i) => i != 4).All(Uri.IsHexDigit) && k == k.ToUpperInvariant();
+
+    /// <summary>The calibration for this wheel, or null.</summary>
+    public WheelCalibration? CalibrationFor(string key) =>
+        key.Length > 0 && Calibrations != null && Calibrations.TryGetValue(key, out var c) ? c : null;
 
     /// <summary>
     /// Every button a real wheel has lands in vJoy 1..12, so it works even when vJoy is set up with few buttons
@@ -191,6 +249,17 @@ public sealed class BridgeConfig
             xb[n] = ParseXbox(raw).ToString();
         }
         XboxButtons = xb;
+
+        // Calibrations: well-formed keys only, a bounded number, every value clamped.
+        var cal = new Dictionary<string, WheelCalibration>();
+        if (Calibrations != null)
+            foreach (var (k, v) in Calibrations)
+            {
+                if (v == null || !IsWheelKey(k) || cal.Count >= MaxCalibrations) continue;
+                v.Clamp();
+                cal[k] = v;
+            }
+        Calibrations = cal;
         return this;
     }
 

@@ -48,6 +48,9 @@ with settings in `%AppData%\WheelBridge`; `scripts\autostart.ps1` starts that ve
 
 ## What you can tune
 
+- **Calibration wizard:** about a minute: let the wheel come to rest three times, turn to each lock, press each pedal.
+  It measures your wheel's real centre and end stops, suggests a deadzone that keeps the car straight when you let go,
+  and tells you the steering lock to set in the game (240° for the 458 Spider).
 - **Steering:** lock range (how much wheel rotation gives full lock), centre trim, deadzone, saturation, response curve, invert.
 - **Pedals** (and clutch / handbrake if your wheel has them): deadzone, saturation, response curve, invert.
 - **Buttons:** press a wheel button, see its row light up, and choose which vJoy button and Xbox button it becomes.
@@ -108,7 +111,7 @@ From [PLAN.md](PLAN.md):
 
 ```bash
 dotnet build WheelBridge.sln
-dotnet run --project tests/WheelBridge.Tests                                    # 36 tests
+dotnet run --project tests/WheelBridge.Tests                                    # 42 tests
 dotnet run --project src/WheelBridge.Host -- --simulate --dry-run --open      # settings page with a fake wheel
 dotnet run --project src/WheelBridge.Host -- --probe --simulate --seconds 3   # probe with a fake wheel
 ```

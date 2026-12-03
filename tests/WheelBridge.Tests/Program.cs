@@ -184,6 +184,58 @@ Test("OutputState equality ignores sub-resolution noise", () =>
     b = a; b.VJoyButtons = 1; True(a != b);
 });
 
+Console.WriteLine("Wheel calibration");
+Test("calibration scales each steering side to its own end stop around the measured centre", () =>
+{
+    var c = new WheelCalibration { SteerLeft = -0.9, SteerCentre = -0.05, SteerRight = 0.95 };
+    Near(Curves.CalibrateSteer(-0.05f, c), 0, 1e-6, "centre");
+    Near(Curves.CalibrateSteer(-0.9f, c), -1, 1e-6, "left stop");
+    Near(Curves.CalibrateSteer(0.95f, c), 1, 1e-6, "right stop");
+    Near(Curves.CalibrateSteer(0.45f, c), 0.5, 1e-6, "halfway right");
+    Near(Curves.CalibrateSteer(-1f, c), -1, 1e-6, "past the stop clamps");
+    Near(Curves.CalibrateSteer(float.NaN, c), 0);
+});
+Test("calibration maps pedals between released and floored", () =>
+{
+    Near(Curves.CalibratePedal(0.1f, 0.1, 0.9), 0); Near(Curves.CalibratePedal(0.5f, 0.1, 0.9), 0.5);
+    Near(Curves.CalibratePedal(0.95f, 0.1, 0.9), 1); Near(Curves.CalibratePedal(0f, 0.1, 0.9), 0);
+});
+Test("mapper applies the calibration of its own wheel only, before the curves", () =>
+{
+    var cfg = BridgeConfig.CreateDefault();
+    cfg.Calibrations["044F:B671"] = new WheelCalibration { SteerCentre = -0.05, ThrottleMax = 0.8 };
+    cfg.Sanitize();
+    var raw = new WheelState { Steering = -0.05f, Throttle = 0.8f };
+    var cal = new Mapper(cfg, "044F:B671").Map(raw);
+    Near(cal.Steering, 0, 1e-6, "rest offset removed"); Near(cal.Throttle, 1, 1e-6, "floored = full");
+    var other = new Mapper(cfg, "045E:0B12").Map(raw);
+    Near(other.Steering, -0.05, 1e-6, "other wheel uncalibrated"); Near(other.Throttle, 0.8, 1e-6);
+    cfg.Throttle.Invert = true;
+    Near(new Mapper(cfg, "044F:B671").Map(new WheelState { Throttle = 0.8f }).Throttle, 0, 1e-6, "invert after calibration");
+});
+Test("sanitize drops malformed calibration keys and clamps values", () =>
+{
+    var cfg = JsonSerializer.Deserialize<BridgeConfig>(
+        "{\"calibrations\":{\"044F:B671\":{\"steerLeft\":0.5,\"steerCentre\":9,\"steerRight\":-3,\"throttleMin\":0.9,\"throttleMax\":0.1,\"rotationDegrees\":5},\"../x\":{},\"044f:b671\":{},\"044F:B67\":{}}}",
+        Json.Options)!.Sanitize();
+    True(cfg.Calibrations.Count == 1 && cfg.Calibrations.ContainsKey("044F:B671"), string.Join(",", cfg.Calibrations.Keys));
+    var c = cfg.Calibrations["044F:B671"];
+    True(c.SteerLeft <= -0.2 && c.SteerRight >= 0.2 && c.SteerCentre <= 0.3, "steering clamped");
+    True(c.ThrottleMin <= 0.5 && c.ThrottleMax >= c.ThrottleMin + 0.2 - 1e-9, "pedal span kept");
+    True(c.RotationDegrees == 90, $"rotation clamped, got {c.RotationDegrees}");
+    var many = BridgeConfig.CreateDefault();
+    for (int i = 0; i < 100; i++) many.Calibrations[$"{i:X4}:0001"] = new WheelCalibration();
+    True(many.Sanitize().Calibrations.Count == BridgeConfig.MaxCalibrations, "bounded");
+    var rt = JsonSerializer.Deserialize<BridgeConfig>(JsonSerializer.Serialize(cfg, Json.Options), Json.Options)!.Sanitize();
+    Near(rt.Calibrations["044F:B671"].SteerCentre, c.SteerCentre, 1e-9, "round trip");
+});
+Test("wheel key and known rotation", () =>
+{
+    True(BridgeConfig.WheelKey(new DeviceInfo { VendorId = 0x044F, ProductId = 0xB671 }) == "044F:B671");
+    True(BridgeConfig.WheelKey(null) == "");
+    True(KnownWheels.Rotation("044F:B671") == 240 && KnownWheels.Rotation("0000:0000") == 0);
+});
+
 Console.WriteLine("Engine");
 
 // A scriptable wheel for engine tests.
@@ -273,6 +325,29 @@ Test("calibration changes take effect without restarting", () =>
         True(WaitFor(() => Math.Abs(nb.Last.Steering - 0.25f) < 1e-3));
         var cfg = engine.GetConfig(); cfg.Steering.Range = 0.5; engine.ApplyConfig(cfg);
         True(WaitFor(() => Math.Abs(nb.Last.Steering - 0.5f) < 1e-3), "range halved -> steering doubled");
+    }
+    finally { engine.Dispose(); }
+});
+Test("engine applies the connected wheel's calibration and reports it", () =>
+{
+    var nb = new NullBackend("x");
+    var src = new FakeSource { Info = new DeviceInfo { Name = "458", VendorId = 0x044F, ProductId = 0xB671 } };
+    var cfg = BridgeConfig.CreateDefault();
+    cfg.Calibrations["044F:B671"] = new WheelCalibration { SteerCentre = -0.05, SteerRight = 0.55 };
+    var engine = new BridgeEngine(src, (k, c) => nb, null, cfg);
+    src.State = new WheelState { Steering = 0.25f, Timestamp = 1 }; src.Connected = true;
+    engine.Start();
+    try
+    {
+        True(WaitFor(() => Math.Abs(nb.Last.Steering - 0.5f) < 1e-3), $"calibrated (got {nb.Last.Steering})");
+        var st = engine.GetStatus();
+        True(st.WheelKey == "044F:B671" && st.Calibrated && st.KnownRotationDegrees == 240, "status");
+        src.Info = new DeviceInfo { Name = "other", VendorId = 0x046D, ProductId = 0xC24F };
+        True(WaitFor(() => Math.Abs(nb.Last.Steering - 0.25f) < 1e-3), "another wheel is not calibrated");
+        True(WaitFor(() => !engine.GetStatus().Calibrated));
+        var c2 = engine.GetConfig(); c2.Calibrations["046D:C24F"] = new WheelCalibration { SteerRight = 0.5 };
+        engine.ApplyConfig(c2);
+        True(WaitFor(() => Math.Abs(nb.Last.Steering - 0.5f) < 1e-3), "saving a calibration applies at once");
     }
     finally { engine.Dispose(); }
 });
@@ -409,7 +484,9 @@ sealed class FakeSource : IWheelSource
     private readonly object _l = new();
     public bool Connected { get => _connected; set => _connected = value; }
     public WheelState State { get { lock (_l) return _state; } set { lock (_l) _state = value; } }
-    public DeviceInfo? Device => new DeviceInfo { Name = "fake" };
+    private volatile DeviceInfo _info = new() { Name = "fake" };
+    public DeviceInfo Info { get => _info; set => _info = value; }
+    public DeviceInfo? Device => _info;
     public bool TryRead(out WheelState state) { state = State; return _connected; }
     public void Dispose() { }
 }

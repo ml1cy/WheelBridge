@@ -51,7 +51,7 @@ Physical button names/bit order live in `PhysButtons.Names` and **must match the
 
 ```bash
 dotnet build WheelBridge.sln
-dotnet run --project tests/WheelBridge.Tests                                  # 36 tests, all should pass
+dotnet run --project tests/WheelBridge.Tests                                  # 42 tests, all should pass
 dotnet run --project src/WheelBridge.Host -- --simulate --dry-run --open      # full UI with a fake wheel, no hardware
 dotnet run --project src/WheelBridge.Host -- --probe --simulate --seconds 3   # probe output with a fake wheel
 WheelBridge.exe --devices --out devices.jsonl                                 # Windows: every controller WGI lists, any type
@@ -97,8 +97,9 @@ cmdlets instead, which have neither limit.)
 | `TimerResolution` (1 ms timer + opt-out of Win11 timer throttling) | **Works on hardware** (via `--probe`, which enables it): windowless as LocalSystem the loop holds 250 / 500 / 1000 Hz with p99 4.5 / 2.1 / 1.0 ms. Not yet checked in the engine's own process. |
 | `scripts/probe-session.ps1` (guided session) | **Run on hardware** (2026-12-02 22:07, LocalSystem mode): all steps produced live data, report matches the raw files. Self-elevates; each probe is a temporary SYSTEM scheduled task. Self-test `-Simulate -NoPrompt` passes. |
 | Host / engine running as a LocalSystem service (`--install` / `--uninstall` / `--service`) | **Works on a CI Windows runner** (2026-12-03): installs to Program Files, runs as LocalSystem / auto start / restart on failure, serves the API with `hostMode: service`, config in `%ProgramData%\WheelBridge` locked to SYSTEM + Administrators (Users read-only, no inheritance), reinstall over the top and uninstall clean. **Works on the owner's PC with the wheel** (2026-12-03): status showed `hostMode: service`, wheel connected with live timestamps, engine at 250 Hz, vJoy backend OK. |
+| Per-wheel calibration (`WheelCalibration`, keyed `VVVV:PPPP`, applied before the curves) and the settings-page wizard | Maths, sanitising, per-wheel selection in the engine: **tested** (unit tests, 42 in total). Wizard: **tested** end to end with the simulated wheel in Playwright (steps, retry messages, save, server applies it, clear, phone width). **Not yet run with the real wheel.** |
 | Engine holds neutral until the wheel's first report (`WheelState.Waiting`, ts 0) | **Tested** (unit test); the 458 Spider's behaviour is from the hardware facts |
-| Assetto Corsa / NoHesi actually seeing and driving with it | **Works** (2026-12-03): the owner drives on NoHesi with the vJoy device. The NoHesi launcher's own screen did not list vJoy at first; binding through AC's controls (which NoHesi uses) worked. **Acceptance session passed** (2026-12-03, 20+ min on NoHesi): no dropouts, full lock, full pedal travel, every bound button worked. Steering felt a little sensitive at first; the owner fixed it by tuning the existing steering settings on the settings page. Feel versus Forza not reported. |
+| Assetto Corsa / NoHesi actually seeing and driving with it | **Works** (2026-12-03): the owner drives on NoHesi with the vJoy device. The NoHesi launcher's own screen did not list vJoy at first; binding through AC's controls (which NoHesi uses) worked. **Acceptance session passed** (2026-12-03, 20+ min on NoHesi): no dropouts, full lock, full pedal travel, every bound button worked. Steering felt a little sensitive at first; the owner fixed it by tuning the existing steering settings on the settings page. Feel: **the same as Forza** (owner, 2026-12-03), which closes Milestone 0's latency check. The owner's tuned steering: deadzone 0.025, gamma 1.6, range 1, trim 0. |
 
 ## First-run checklist (needs a Windows machine with the wheel)
 
@@ -296,16 +297,18 @@ deletes it and removes the Program Files copy; settings stay. Code: `Host/Window
 
 ## Next steps
 
-Milestone 0 is done except the subjective latency check against Forza. **Milestone 1 status (2026-12-03):** the
+Milestone 0 is done (the owner reports the same feel as Forza). **Milestone 1 status (2026-12-03):** the
 LocalSystem service, the `Waiting` rule and the 12-button vJoy map are done, and the owner drives NoHesi through vJoy.
 Remaining, in order:
 
 1. ~~**Acceptance session**~~ **passed 2026-12-03**: 20+ min on NoHesi, no dropouts, full lock, full pedal travel,
-   every bound button worked. Steering was a little sensitive until the owner tuned it (ask for their
-   `config.json` steering values before changing defaults). Still open: feel/latency versus Forza.
-2. **Calibration wizard** in the settings page (centre, full left/right, each pedal released/floored), stored per wheel,
-   plus wheel rotation in degrees (240 for the 458 Spider) and the matching AC steer lock shown to the user. The rest
-   offset varies per re-centre (-0.03..-0.09), so offer a small steering deadzone rather than relying on trim alone.
+   every bound button worked, same feel as Forza. Steering was a little sensitive until the owner tuned it (deadzone
+   0.025, gamma 1.6). Defaults left alone: gamma is personal taste, and the wizard now suggests the deadzone.
+2. ~~**Calibration wizard**~~ (built 2026-12-03, needs a run on the real wheel): `Calibration` section of the settings
+   page. Three let-go rests (mean = centre, spread → suggested deadzone, capped at 10%), full left, full right, each
+   pedal; saved as `calibrations["044F:B671"]` in config.json, trim reset to 0. Rotation (known: 240° for `044F:B671`
+   in `KnownWheels`) and the matching game steering lock (rotation × range) are shown. Calibration happens in
+   `Mapper.Map` before the curves; JS mirrors it in `calSteer` / `calPedal`.
 3. **vJoy setup check** with a fix-it message (installed? device has X/Y/Z? at least 12 buttons?) and a short AC /
    Content Manager / NoHesi binding guide in the README (bind in AC's Controls; NoHesi uses AC's `controls.ini`).
 4. **Dropouts:** survive unplug/replug, sleep/resume and vJoy being grabbed by another app without a restart; watchdog

@@ -48,7 +48,7 @@ Everything touching Windows and the wheel is unrun so far. This milestone replac
 
 **Status 2026-12-03:** service mode done and working on the owner's PC; the owner drives NoHesi through vJoy. The
 20-minute acceptance session **passed** (no dropouts, full lock, full pedal travel, every bound button worked; steering
-needed some tuning to feel right). Open: calibration wizard, vJoy setup check, dropout recovery (unplug/sleep paths
+needed some tuning to feel right). Feel: the same as Forza. Calibration wizard built (needs a run on the real wheel). Open: vJoy setup check, dropout recovery (unplug/sleep paths
 are not yet exercised).
 
 - **Done 2026-12-03 (from Milestone 0): run the engine as a LocalSystem Windows service**, because the wheel is not visible

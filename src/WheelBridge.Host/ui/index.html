@@ -131,6 +131,24 @@
   button { font: inherit; color: var(--text); background: var(--panel-2); border: 1px solid var(--line); padding: 6px 12px; border-radius: 6px; cursor: pointer; }
   button:hover { border-color: var(--muted); }
   #saved.err { color: var(--bad); }
+
+  /* wheel calibration + wizard */
+  .calbar { display: flex; flex-wrap: wrap; align-items: center; gap: 10px 14px; padding: 10px 12px; border: 1px solid var(--line); border-radius: 8px; background: var(--panel-2); margin-bottom: 14px; }
+  .calbar .grow { margin-right: auto; display: flex; align-items: center; gap: 8px; }
+  .calbar input[type="number"] { width: 72px; }
+  button.primary { background: var(--accent-2); border-color: var(--accent-2); color: #fff; font-weight: 600; }
+  button:disabled { opacity: .5; cursor: default; }
+  .lockhint { flex-basis: 100%; color: var(--muted); font-size: 12px; }
+  .lockhint b { color: var(--text); }
+  .wizard { display: none; border: 1px solid var(--accent-2); border-radius: 8px; padding: 14px; margin-bottom: 14px; background: color-mix(in srgb, var(--accent-2) 8%, var(--panel-2)); }
+  .wizard.show { display: block; }
+  .wizard .stepno { color: var(--muted); font-size: 12px; letter-spacing: .06em; text-transform: uppercase; }
+  .wizard .say { font-size: 16px; margin: 6px 0 10px; }
+  .wizard .live { font-family: var(--mono); font-size: 12px; color: var(--muted); }
+  .wizard .msg { color: var(--warn); min-height: 1.4em; margin: 8px 0; }
+  .wizard .row { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
+  .wizard table { margin: 6px 0 10px; max-width: 520px; }
+  .wizard td.v { font-family: var(--mono); font-size: 12px; }
 </style>
 </head>
 <body>
@@ -179,6 +197,21 @@
 
   <section>
     <h2>Calibration</h2>
+    <div class="calbar">
+      <span class="grow"><i class="dot" id="calDot"></i><span id="calText">Connect the wheel to calibrate it.</span></span>
+      <label id="rotField" style="display:none">Rotation, lock to lock <input type="number" id="rotation" min="90" max="2520" step="10"> °</label>
+      <button id="calClear" style="display:none">Clear</button>
+      <button class="primary" id="calStart" disabled>Calibrate wheel</button>
+      <span class="lockhint" id="lockHint"></span>
+    </div>
+    <div class="wizard" id="wizard" role="region" aria-live="polite">
+      <div class="stepno" id="wzNo"></div>
+      <div class="say" id="wzSay"></div>
+      <div class="live" id="wzLive"></div>
+      <div class="msg" id="wzMsg"></div>
+      <div id="wzResult"></div>
+      <div class="row"><button class="primary" id="wzNext">Next</button><button id="wzBack">Back</button><button id="wzCancel">Cancel</button></div>
+    </div>
     <div class="grid" id="axes"></div>
   </section>
 
@@ -245,6 +278,23 @@ function shapeUnit(x, dz, sat, gamma) {
 function pedal(raw, a) {
   raw = clamp(raw, 0, 1); if (a.invert) raw = 1 - raw;
   return shapeUnit(raw, a.deadzone, a.saturation, a.gamma);
+}
+// Wheel calibration (mirrors Curves.CalibrateSteer / CalibratePedal), applied before the curves.
+function calSteer(raw, c) {
+  const v = raw < c.steerCentre ? (raw - c.steerCentre) / (c.steerCentre - c.steerLeft) : (raw - c.steerCentre) / (c.steerRight - c.steerCentre);
+  return clamp(v, -1, 1);
+}
+function calPedal(raw, min, max) { return clamp((raw - min) / (max - min), 0, 1); }
+function calibrated(key, raw) {
+  const c = curCal(); if (!c) return raw;
+  if (key === 'steering') return calSteer(raw, c);
+  if (key === 'throttle') return calPedal(raw, c.throttleMin, c.throttleMax);
+  if (key === 'brake') return calPedal(raw, c.brakeMin, c.brakeMax);
+  return raw;
+}
+function curCal() {
+  const k = status && status.wheelKey;
+  return k && cfg && cfg.calibrations ? cfg.calibrations[k] || null : null;
 }
 function steer(raw, a) {
   let v = a.invert ? -raw : raw;
@@ -383,7 +433,7 @@ function drawCurve(ax) {
   for (let i = 0; i <= 120; i++) { const x = i / 120; const y = f(x); i ? g.lineTo(X(x), Y(y)) : g.moveTo(X(x), Y(y)); }
   g.stroke();
   if (status && status.wheelConnected) {
-    const raw = status.raw[ax.key]; const x = ax.bipolar ? (raw + 1) / 2 : raw;
+    const raw = calibrated(ax.key, status.raw[ax.key]); const x = ax.bipolar ? (raw + 1) / 2 : raw;
     g.fillStyle = css('--accent'); g.beginPath(); g.arc(X(clamp(x, 0, 1)), Y(clamp(f(clamp(x, 0, 1)), 0, 1)), 6, 0, 7); g.fill();
   }
 }
@@ -433,6 +483,132 @@ function render() {
     row.querySelector('.dot').className = 'dot' + (on ? ' ok' : '');
   }
   for (const ax of AXES) drawCurve(ax);
+  renderCal(); wzSample();
+}
+
+// ---------- calibration wizard ----------
+// Runs on the live stream (about 30 updates a second). Each step records what the wheel reports while it is shown;
+// Next checks the values make sense and moves on. Nothing is saved until the person confirms the result.
+const WZ = [
+  { kind: 'centre', say: 'Turn the wheel a little to the <b>left</b>, then <b>let go</b> completely. Click Next once it has stopped.' },
+  { kind: 'centre', say: 'Now a little to the <b>right</b>, then <b>let go</b>. Click Next once it has stopped.' },
+  { kind: 'centre', say: 'Once more: a little <b>left</b>, then <b>let go</b>. Click Next once it has stopped.' },
+  { kind: 'left', say: 'Turn the wheel <b>fully left</b> and hold it against the stop. Click Next while holding.' },
+  { kind: 'right', say: 'Turn the wheel <b>fully right</b> and hold it against the stop. Click Next while holding.' },
+  { kind: 'pedal', axis: 'throttle', say: 'Press the <b>throttle</b> all the way down, hold for a second, then let it go. Then click Next.' },
+  { kind: 'pedal', axis: 'brake', say: 'Press the <b>brake</b> all the way down, hold for a second, then let it go. Then click Next.' },
+];
+let wz = null; // { step, key, rec: {min,max,last,n}, got: [] }
+
+function wzAxis(st) { return st.kind === 'pedal' ? st.axis : 'steering'; }
+function wzFresh() { return { min: Infinity, max: -Infinity, last: NaN, n: 0 }; }
+function wzStart() {
+  if (!status || !status.wheelKey) return;
+  wz = { step: 0, key: status.wheelKey, rec: wzFresh(), got: [] };
+  $('wizard').classList.add('show'); $('calStart').disabled = true; wzShow();
+  $('wizard').scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+}
+function wzStop() { wz = null; $('wizard').classList.remove('show'); $('wzResult').innerHTML = ''; renderCal(); }
+function wzShow() {
+  const done = wz.step >= WZ.length;
+  $('wzNo').textContent = done ? 'Result' : `Step ${wz.step + 1} of ${WZ.length}`;
+  $('wzSay').innerHTML = done ? 'Check the numbers, then save.' : WZ[wz.step].say;
+  $('wzMsg').textContent = ''; $('wzLive').textContent = '';
+  $('wzBack').disabled = wz.step === 0;
+  $('wzNext').textContent = done ? 'Save calibration' : 'Next';
+  $('wzResult').innerHTML = done ? wzResultHtml() : '';
+  wzSample();
+}
+// Called on every status update while the wizard is open.
+function wzSample() {
+  if (!wz || wz.step >= WZ.length) return;
+  const s = status, st = WZ[wz.step];
+  let live;
+  if (!s || !s.wheelConnected || s.wheelKey !== wz.key) live = 'The wheel is not connected.';
+  else if (s.waitingForInput) live = 'Move any control so the wheel starts reporting.';
+  else {
+    const v = s.raw[wzAxis(st)], r = wz.rec;
+    r.min = Math.min(r.min, v); r.max = Math.max(r.max, v); r.last = v; r.n++;
+    live = `${wzAxis(st)}: ${(v * 100).toFixed(1)}%  (lowest ${(r.min * 100).toFixed(1)}%, highest ${(r.max * 100).toFixed(1)}%)`;
+  }
+  $('wzLive').textContent = live;
+  $('wzNext').disabled = wz.rec.n === 0;
+}
+function wzNext() {
+  if (!wz) return;
+  if (wz.step >= WZ.length) { wzSave(); return; }
+  const st = WZ[wz.step], r = wz.rec; let val, err = '';
+  if (st.kind === 'centre') { val = r.last; if (Math.abs(val) > 0.3) err = `The wheel reads ${(val * 100).toFixed(0)}%, which is too far from the middle for a resting wheel. Let go of it completely and click Next again.`; }
+  else if (st.kind === 'left') { val = r.min; if (val > -0.5) err = 'That did not reach full left lock. Turn all the way to the stop and hold it, then click Next.'; }
+  else if (st.kind === 'right') { val = r.max; if (val < 0.5) err = 'That did not reach full right lock. Turn all the way to the stop and hold it, then click Next.'; }
+  else { val = { min: r.min, max: r.max }; if (r.max - r.min < 0.5) err = `The ${st.axis} did not move through its full travel. Press it all the way down, then let it go, then click Next.`; else if (r.min > 0.5) err = `Let the ${st.axis} come all the way up before clicking Next.`; }
+  if (err) { $('wzMsg').textContent = err; wz.rec = wzFresh(); return; }
+  wz.got[wz.step] = val; wz.step++; wz.rec = wzFresh(); wzShow();
+}
+function wzBack() { if (wz && wz.step > 0) { wz.step--; wz.rec = wzFresh(); wzShow(); } }
+
+function wzResult() {
+  const g = wz.got, rests = g.slice(0, 3);
+  const centre = rests.reduce((a, b) => a + b, 0) / rests.length;
+  const spread = Math.max(...rests.map(v => Math.abs(v - centre)));
+  const left = g[3], right = g[4];
+  // The wheel's centring spring does not stop at exactly the same place each time, so a deadzone a little wider than
+  // the spread seen here keeps the car straight when the wheel is let go.
+  const halfSpan = Math.min(centre - left, right - centre);
+  const dz = Math.min(0.1, Math.ceil(((spread / halfSpan) + 0.005) * 200) / 200);
+  const old = cfg.calibrations && cfg.calibrations[wz.key];
+  const rot = (old && old.rotationDegrees) || status.knownRotationDegrees || 0;
+  return {
+    cal: { steerLeft: left, steerCentre: centre, steerRight: right, throttleMin: g[5].min, throttleMax: g[5].max,
+           brakeMin: g[6].min, brakeMax: g[6].max, rotationDegrees: rot },
+    spread, dz,
+  };
+}
+function wzResultHtml() {
+  const r = wzResult(), c = r.cal, p = v => (v * 100).toFixed(1) + '%';
+  const raise = r.dz > cfg.steering.deadzone + 1e-9;
+  wz.result = r;
+  return `<table>
+    <tr><td>Steering full left / centre / full right</td><td class="v">${p(c.steerLeft)} / ${p(c.steerCentre)} / ${p(c.steerRight)}</td></tr>
+    <tr><td>Where the wheel came to rest (3 tries)</td><td class="v">${wz.got.slice(0, 3).map(p).join(', ')}</td></tr>
+    <tr><td>Throttle released / floored</td><td class="v">${p(c.throttleMin)} / ${p(c.throttleMax)}</td></tr>
+    <tr><td>Brake released / floored</td><td class="v">${p(c.brakeMin)} / ${p(c.brakeMax)}</td></tr></table>
+    <label style="display:flex;gap:8px;align-items:center;margin-bottom:6px"><input type="checkbox" id="wzDz" ${raise ? 'checked' : ''}>
+      Set the steering deadzone to ${(r.dz * 100).toFixed(1)}% (now ${(cfg.steering.deadzone * 100).toFixed(1)}%): the wheel rested within ±${(r.spread * 100).toFixed(1)}% of its centre.</label>
+    <label style="display:flex;gap:8px;align-items:center;margin-bottom:6px">Rotation, lock to lock
+      <input type="number" id="wzRot" min="90" max="2520" step="10" value="${c.rotationDegrees || ''}" placeholder="e.g. 240"> °</label>
+    <p class="hint">The measured centre replaces the centre trim, so trim is set back to 0. Your other steering and pedal settings stay as they are.</p>`;
+}
+function wzSave() {
+  const r = wz.result, c = Object.assign({}, r.cal);
+  const rot = parseInt($('wzRot').value, 10); c.rotationDegrees = rot >= 90 ? rot : 0;
+  cfg.calibrations = cfg.calibrations || {};
+  cfg.calibrations[wz.key] = c;
+  cfg.steering.trim = 0;
+  if ($('wzDz').checked) cfg.steering.deadzone = r.dz;
+  syncControls(); save(); wzStop();
+}
+
+// The status line above the axis cards: calibrated or not, rotation, and the steering lock to use in games.
+function renderCal() {
+  const s = status, key = s && s.wheelConnected ? s.wheelKey : '';
+  const c = curCal();
+  $('calStart').disabled = !key || !!wz;
+  $('calStart').textContent = c ? 'Calibrate again' : 'Calibrate wheel';
+  $('calClear').style.display = c ? '' : 'none';
+  $('rotField').style.display = c ? '' : 'none';
+  $('calDot').className = 'dot ' + (!key ? '' : c ? 'ok' : 'warn');
+  $('calText').textContent = !key ? 'Connect the wheel to calibrate it.'
+    : c ? 'This wheel is calibrated.' : 'This wheel is not calibrated yet. It takes about a minute.';
+  const rotInput = $('rotation');
+  if (c && document.activeElement !== rotInput) rotInput.value = c.rotationDegrees || '';
+  const rot = (c && c.rotationDegrees) || (key ? s.knownRotationDegrees : 0);
+  if (rot && cfg) {
+    const lock = Math.round(rot * cfg.steering.range);
+    $('lockHint').innerHTML = `In the game, set the <b>steering lock to ${lock}°</b>` +
+      (cfg.steering.range < 1 ? ` (${rot}° wheel × ${pct(cfg.steering.range)} lock range)` : ` (this wheel turns ${rot}° lock to lock)`) +
+      '. In Assetto Corsa it is in Controls; NoHesi uses the same setting.';
+  } else $('lockHint').textContent = key ? 'Enter the wheel\'s rotation (degrees, lock to lock) after calibrating to see the steering lock to use in games.' : '';
 }
 
 // ---------- wiring ----------
@@ -442,6 +618,19 @@ function wire() {
   }));
   $('vjoyDevice').addEventListener('change', e => { cfg.vJoyDevice = parseInt(e.target.value, 10); scheduleSave(); });
   $('enabled').addEventListener('change', e => { cfg.enabled = e.target.checked; scheduleSave(); });
+  $('calStart').addEventListener('click', wzStart);
+  $('wzNext').addEventListener('click', wzNext);
+  $('wzBack').addEventListener('click', wzBack);
+  $('wzCancel').addEventListener('click', wzStop);
+  $('calClear').addEventListener('click', () => {
+    const k = status && status.wheelKey; if (!k || !cfg.calibrations || !cfg.calibrations[k]) return;
+    if (!confirm('Remove the calibration for this wheel? The raw readings will be used again.')) return;
+    delete cfg.calibrations[k]; scheduleSave(); renderCal();
+  });
+  $('rotation').addEventListener('change', e => {
+    const c = curCal(); if (!c) return;
+    const v = parseInt(e.target.value, 10); c.rotationDegrees = v >= 90 && v <= 2520 ? v : 0; scheduleSave(); renderCal();
+  });
   $('reset').addEventListener('click', async () => {
     if (!confirm('Reset all settings (calibration, button mapping, output) to the defaults?')) return;
     const res = await fetch('/api/config/reset', { method: 'POST', headers: { 'X-WheelBridge': '1' } });
