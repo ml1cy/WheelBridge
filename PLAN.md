@@ -46,8 +46,10 @@ Everything touching Windows and the wheel is unrun so far. This milestone replac
 
 ## Milestone 1: Rock-solid in Assetto Corsa / NoHesi (closes: not detected, lag, dropouts, feel)
 
-**Status 2026-12-03:** service mode done and working on the owner's PC; the owner drives NoHesi through vJoy. Open:
-the 20-minute acceptance session, calibration wizard, vJoy setup check, dropout recovery.
+**Status 2026-12-03:** service mode done and working on the owner's PC; the owner drives NoHesi through vJoy. The
+20-minute acceptance session **passed** (no dropouts, full lock, full pedal travel, every bound button worked; steering
+needed some tuning to feel right). Open: calibration wizard, vJoy setup check, dropout recovery (unplug/sleep paths
+are not yet exercised).
 
 - **Done 2026-12-03 (from Milestone 0): run the engine as a LocalSystem Windows service**, because the wheel is not visible
   otherwise. The service hosts the wheel reader, engine, outputs and the localhost API/UI; config moves to
