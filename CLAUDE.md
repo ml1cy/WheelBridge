@@ -113,14 +113,14 @@ Fill this in during Milestone 0 from probe output (keep the probe files' key num
 
 | Fact | Value | How measured |
 |---|---|---|
-| Windows display name | *unknown* | `device.name` |
+| Windows display name | *unknown*. **First run (2026-12-03): `RacingWheel.RacingWheels` stayed empty for 5 s with the wheel plugged in.** Next: `--devices` shows whether Windows lists it as a gamepad, a raw controller, or not at all. | `device.name`, `--devices` |
 | VID:PID | *unknown* | `device.vidPid` |
 | HasClutch / HasHandbrake / WheelMotor | *unknown* | `device` line |
 | Steering at full left / centre / full right | *unknown* | `summary.steering`, `reading` at rest |
 | Throttle and brake released / floored, resting noise | *unknown* | `summary`, `reading` lines at rest |
 | Physical rotation, lock to lock | *unknown* (~240° per Thrustmaster's spec; confirm) | owner / manual |
 | Wheel report rate (fresh reports per second) | *unknown* | `rate.deviceUpdates` |
-| Loop jitter at 250 / 1000 Hz (p99, max) | *unknown* | `rate` lines, windowless |
+| Loop jitter at 500 Hz (owner's PC, Windows 11 build 26200) | **500 Hz, p99 2.03 ms, max 2.52 ms, std ≤ 0.18 ms** (2026-12-03). The Win11 timer opt-out works. 250 / 1000 Hz not measured yet. | windowless probe, 5 s, no wheel seen |
 | Input keeps arriving with a game focused | *unknown* | step 4 above |
 
 Button map (physical label on the wheel → bit → `PhysButtons.Names` entry): *not recorded yet*.

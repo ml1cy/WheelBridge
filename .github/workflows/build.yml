@@ -38,6 +38,12 @@ jobs:
             if ($summary.type -ne 'summary') { throw "probe ($mode) did not finish with a summary" }
             if ($mode -eq 'sim' -and -not $summary.connected) { throw "simulated wheel not seen" }
           }
+      - name: Smoke test (--devices)
+        shell: pwsh
+        run: |
+          $p = Start-Process -FilePath dist\WheelBridge.exe -ArgumentList '--devices','--out','devices.jsonl' -Wait -PassThru
+          Get-Content devices.jsonl
+          if ($p.ExitCode -ne 0 -or -not (Select-String -Path devices.jsonl -Pattern '"type":"done"' -Quiet)) { throw '--devices failed' }
       # The guided hardware session must run end to end in Windows PowerShell 5.1 (what most owners have).
       - name: Smoke test (guided probe session, simulated)
         shell: powershell

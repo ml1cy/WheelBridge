@@ -12,6 +12,7 @@ internal sealed class Options
     public bool Help { get; private set; }
     public string? ConfigPath { get; private set; }
     public bool Probe { get; private set; }
+    public bool Devices { get; private set; }
     public int ProbeHz { get; private set; } = 500;
     public double ProbeSeconds { get; private set; }
     public string? ProbeOut { get; private set; }
@@ -34,6 +35,9 @@ internal sealed class Options
           --seconds <n>     stop after n seconds (default: run until Ctrl+C)
           --out <path>      write the JSON lines to a file instead of the console
           e.g.  WheelBridge.exe --probe --seconds 20 --out probe.jsonl
+
+          --devices         list every game controller Windows reports (any type) with one reading each,
+                            as JSON lines, then exit. Use it when the wheel is not detected. Takes --out.
         """;
 
     public static Options Parse(string[] args)
@@ -52,6 +56,7 @@ internal sealed class Options
                 case "--config" when i + 1 < args.Length:
                     o.ConfigPath = args[++i]; break;
                 case "--probe": o.Probe = true; break;
+                case "--devices": o.Devices = true; break;
                 case "--hz" when i + 1 < args.Length && int.TryParse(args[i + 1], out var hz):
                     o.ProbeHz = Math.Clamp(hz, 30, 1000); i++; break;
                 case "--seconds" when i + 1 < args.Length && double.TryParse(args[i + 1], System.Globalization.NumberStyles.Float, System.Globalization.CultureInfo.InvariantCulture, out var sec):

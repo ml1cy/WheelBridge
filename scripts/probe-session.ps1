@@ -96,7 +96,32 @@ $rest = Invoke-Step 'rest' 'Step 1/7: Centre the wheel, then take your hands and
 $dev = @($rest | Where-Object { $_.type -eq 'device' -and $_.connected }) | Select-Object -First 1
 $sRest = Summary $rest
 if (-not $dev) {
-    Say 'No wheel was detected. Check the USB cable and that Windows lists the wheel under "Set up USB game controllers", then run this again.'
+    Say 'No racing wheel was detected. Collecting diagnostics (about 5 seconds)...'
+    $diag = Join-Path $OutDir 'diagnose.txt'
+    $devFile = Join-Path $OutDir 'devices.jsonl'
+    # 1. Everything Windows.Gaming.Input sees, as any controller type.
+    if ($Exe.EndsWith('.dll')) { $p = Start-Process -FilePath 'dotnet' -ArgumentList @("`"$Exe`"", '--devices', '--out', "`"$devFile`"") -PassThru -NoNewWindow }
+    else { $p = Start-Process -FilePath $Exe -ArgumentList @('--devices', '--out', "`"$devFile`"") -PassThru }
+    $p.WaitForExit()
+    $lines = New-Object System.Collections.Generic.List[string]
+    $lines.Add('=== Windows.Gaming.Input (WheelBridge.exe --devices) ===')
+    if (Test-Path $devFile) { foreach ($l in [System.IO.File]::ReadAllLines($devFile)) { $lines.Add($l) } } else { $lines.Add('(no output)') }
+    # 2. What Plug and Play has: anything Thrustmaster (USB vendor 044F), Xbox or game-controller related.
+    $lines.Add('')
+    $lines.Add('=== Plug and Play devices (Thrustmaster / Xbox / game controllers) ===')
+    try {
+        $pnp = Get-PnpDevice -ErrorAction Stop | Where-Object {
+            $_.InstanceId -match 'VID_044F' -or $_.Class -match 'Xbox|XnaComposite|HIDClass' -and $_.FriendlyName -match 'game|controller|wheel|Xbox|Thrustmaster' -or
+            $_.FriendlyName -match 'Thrustmaster|Xbox|wheel|racing'
+        }
+        if (-not $pnp) { $lines.Add('(none found)') }
+        foreach ($d in $pnp) { $lines.Add(('{0} | {1} | {2} | {3}' -f $d.Status, $d.Class, $d.FriendlyName, $d.InstanceId)) }
+    } catch { $lines.Add('Get-PnpDevice failed: ' + $_.Exception.Message) }
+    [System.IO.File]::WriteAllLines($diag, $lines)
+    Write-Host ''
+    $lines | ForEach-Object { Write-Host $_ }
+    Say "No wheel found. Please send back this file: $diag"
+    Write-Host 'Also worth checking: is the wheel plugged straight into the PC (not a hub), and is its mode switch/LED showing it is on?'
     exit 1
 }
 Write-Host ("  Found: {0} ({1})" -f $dev.name, $dev.vidPid) -ForegroundColor Green

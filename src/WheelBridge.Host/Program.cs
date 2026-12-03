@@ -14,6 +14,7 @@ if (opts.Help)
 }
 
 if (opts.Probe) return RunProbe(opts);
+if (opts.Devices) return RunDevices(opts);
 
 Log.Init();
 Log.Info($"WheelBridge starting (simulate={opts.Simulate}, dry-run={opts.DryRun}, port={opts.Port})");
@@ -175,6 +176,22 @@ static int RunProbe(Options opts)
     {
         if (!ReferenceEquals(output, Console.Out)) output.Dispose();
     }
+    return 0;
+}
+
+// Diagnostic for "wheel not detected": what does Windows.Gaming.Input see, under every controller type?
+static int RunDevices(Options opts)
+{
+    if (opts.ProbeOut == null) Platform.AttachParentConsole();
+    using var output = opts.ProbeOut == null
+        ? null
+        : new StreamWriter(new FileStream(opts.ProbeOut, FileMode.Create, FileAccess.Write, FileShare.ReadWrite | FileShare.Delete)) { AutoFlush = true };
+    var w = output ?? Console.Out;
+#if WB_WINDOWS
+    DeviceList.Run(w, waitMs: 3000);
+#else
+    w.WriteLine("{\"type\":\"error\",\"message\":\"--devices needs Windows\"}");
+#endif
     return 0;
 }
 
