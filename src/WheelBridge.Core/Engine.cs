@@ -8,6 +8,8 @@ public sealed class EngineStatus
     public bool Running { get; set; }
     public bool Enabled { get; set; }
     public bool WheelConnected { get; set; }
+    /// <summary>The wheel is present but has not reported yet (move any control).</summary>
+    public bool WaitingForInput { get; set; }
     public DeviceInfo? Device { get; set; }
     public BackendKind Backend { get; set; }
     public bool BackendOk { get; set; }
@@ -39,6 +41,7 @@ public sealed class BridgeEngine : IDisposable
     private WheelState _raw;
     private OutputState _out;
     private bool _connected;
+    private bool _waiting;
     private bool _backendOk;
     private string _backendMessage = "Starting…";
     private BackendKind _backendKind;
@@ -101,6 +104,7 @@ public sealed class BridgeEngine : IDisposable
                 Running = _thread is { IsAlive: true },
                 Enabled = _config.Enabled,
                 WheelConnected = _connected,
+                WaitingForInput = _waiting,
                 Device = device,
                 Backend = _backendKind,
                 BackendOk = _backendOk,
@@ -200,7 +204,10 @@ public sealed class BridgeEngine : IDisposable
             }
 
             bool connected = _source.TryRead(out var raw);
-            var output = connected ? mapper.Map(raw) : default;
+            // Neutral (default) when unplugged or when the wheel has not reported yet: mapping its placeholder zeros
+            // would apply trim and pedal inversion to input that does not exist.
+            bool waiting = connected && raw.Waiting;
+            var output = connected && !waiting ? mapper.Map(raw) : default;
 
             if (backend != null && (!haveLast || output != last))
             {
@@ -221,6 +228,7 @@ public sealed class BridgeEngine : IDisposable
             lock (_gate)
             {
                 _connected = connected;
+                _waiting = waiting;
                 _raw = connected ? raw : default;
                 _out = output;
             }

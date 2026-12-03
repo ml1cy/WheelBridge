@@ -13,7 +13,7 @@ namespace WheelBridge.Core;
 ///   reading  a raw reading, written only when an axis or button changed
 ///   press / release   a button edge, with its bit number and name
 ///   rate     once a second: loop rate, loop-interval jitter, and how many fresh device reports arrived
-///   summary  at the end: min/max seen per axis, every button seen, clutch/handbrake flags
+///   summary  at the end: min/max seen per axis (waiting readings excluded), every button seen, clutch/handbrake flags
 /// </summary>
 public sealed class Probe
 {
@@ -104,13 +104,17 @@ public sealed class Probe
                 hasHandbrake |= s.HasHandbrake;
                 if (s.Timestamp != 0 && s.Timestamp != lastTs) { deviceUpdates++; lastTs = s.Timestamp; }
 
-                float[] axes = { s.Steering, s.Throttle, s.Brake, s.Clutch, s.Handbrake };
-                for (int i = 0; i < 5; i++)
+                // A waiting reading (no report from the wheel yet) is placeholder zeros, not a measurement.
+                if (!s.Waiting)
                 {
-                    if (!haveRange || axes[i] < min[i]) min[i] = axes[i];
-                    if (!haveRange || axes[i] > max[i]) max[i] = axes[i];
+                    float[] axes = { s.Steering, s.Throttle, s.Brake, s.Clutch, s.Handbrake };
+                    for (int i = 0; i < 5; i++)
+                    {
+                        if (!haveRange || axes[i] < min[i]) min[i] = axes[i];
+                        if (!haveRange || axes[i] > max[i]) max[i] = axes[i];
+                    }
+                    haveRange = true;
                 }
-                haveRange = true;
                 buttonsSeen |= s.Buttons;
 
                 uint edges = haveLast ? s.Buttons ^ last.Buttons : s.Buttons;
@@ -126,7 +130,7 @@ public sealed class Probe
                     changes++;
                     Emit(new
                     {
-                        type = "reading", t, ts = s.Timestamp,
+                        type = "reading", t, ts = s.Timestamp, waiting = s.Waiting,
                         steering = R(s.Steering), throttle = R(s.Throttle), brake = R(s.Brake),
                         clutch = R(s.Clutch), handbrake = R(s.Handbrake),
                         buttons = s.Buttons, pressed = Pressed(s.Buttons),
@@ -168,7 +172,7 @@ public sealed class Probe
     }
 
     private bool Changed(in WheelState a, in WheelState b) =>
-        a.Buttons != b.Buttons ||
+        a.Buttons != b.Buttons || a.Waiting != b.Waiting ||
         MathF.Abs(a.Steering - b.Steering) >= AxisEpsilon || MathF.Abs(a.Throttle - b.Throttle) >= AxisEpsilon ||
         MathF.Abs(a.Brake - b.Brake) >= AxisEpsilon || MathF.Abs(a.Clutch - b.Clutch) >= AxisEpsilon ||
         MathF.Abs(a.Handbrake - b.Handbrake) >= AxisEpsilon;

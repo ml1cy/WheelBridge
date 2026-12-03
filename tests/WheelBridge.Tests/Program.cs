@@ -202,6 +202,25 @@ Test("wheel unplugged sends neutral", () =>
     }
     finally { engine.Dispose(); }
 });
+Test("a wheel that has not reported yet gives neutral output, then live input", () =>
+{
+    var nb = new NullBackend("x");
+    var cfg = BridgeConfig.CreateDefault();
+    cfg.Steering.Trim = 0.2; cfg.Throttle.Invert = true; // mapping zeros would give steering 0.2 and full throttle
+    var engine = new BridgeEngine(fake, (k, c) => nb, null, cfg);
+    fake.State = new WheelState { Waiting = true }; fake.Connected = true;
+    engine.Start();
+    try
+    {
+        True(WaitFor(() => nb.Sends > 0 && engine.GetStatus().WaitingForInput), "waiting reported");
+        True(nb.Last == default, $"neutral while waiting (steer {nb.Last.Steering}, throttle {nb.Last.Throttle})");
+        True(engine.GetStatus().WheelConnected, "still counts as connected");
+        fake.State = new WheelState { Steering = 0.1f, Timestamp = 5 };
+        True(WaitFor(() => Math.Abs(nb.Last.Steering - 0.3f) < 1e-3), "live input mapped once it arrives");
+        True(!engine.GetStatus().WaitingForInput);
+    }
+    finally { engine.Dispose(); }
+});
 Test("config change is applied live and backend is swapped", () =>
 {
     var kinds = new List<BackendKind>();
@@ -340,6 +359,16 @@ Test("probe reports device, edges, changes only, rate and summary", () =>
     Near(sum.GetProperty("steering").GetProperty("max").GetDouble(), 0.8);
     True(sum.GetProperty("unknownBitsSeen").GetUInt32() == 1u << 25, "unknown bits reported");
     True(sum.GetProperty("buttonsSeen").EnumerateArray().Any(b => b.GetString() == "Button1"));
+});
+Test("probe leaves waiting readings out of the ranges", () =>
+{
+    var src = new ScriptedSource();
+    src.Script = t => t < 0.2 ? new WheelState { Waiting = true } : new WheelState { Steering = -0.5f, Throttle = 0.4f, Timestamp = 9 };
+    var lines = RunProbe(src, 0.5);
+    var sum = lines[^1];
+    Near(sum.GetProperty("steering").GetProperty("max").GetDouble(), -0.5, 1e-6, "zeros not counted as steering max");
+    Near(sum.GetProperty("throttle").GetProperty("min").GetDouble(), 0.4, 1e-6, "zeros not counted as throttle min");
+    True(lines.Any(l => Type(l) == "reading" && l.GetProperty("waiting").GetBoolean()), "waiting reading still written");
 });
 Test("probe reports unplug and replug", () =>
 {

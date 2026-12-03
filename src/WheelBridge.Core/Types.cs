@@ -18,6 +18,12 @@ public struct WheelState
     /// Not part of the mapped output.
     /// </summary>
     public ulong Timestamp;
+    /// <summary>
+    /// True when the wheel is present but has not sent a report yet. Some wheels (the 458 Spider) report only on
+    /// change, so right after start-up every value reads 0 until a control moves. Those zeros are not real input:
+    /// the engine holds neutral output instead of mapping them.
+    /// </summary>
+    public bool Waiting;
     public bool HasClutch;
     public bool HasHandbrake;
 }

@@ -110,6 +110,8 @@ internal sealed class RacingWheelSource : IWheelSource
         // --probe can reveal unexpected ones; the Mapper ignores bits beyond PhysButtons.Mask.
         state.Buttons = (uint)r.Buttons;
         state.Timestamp = r.Timestamp;
+        // The wheel reports only on change; until its first report the reading is all zeros with timestamp 0.
+        state.Waiting = r.Timestamp == 0;
         state.HasClutch = hasClutch;
         state.HasHandbrake = hasHandbrake;
         return true;
