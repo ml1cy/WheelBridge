@@ -63,7 +63,8 @@ public sealed class SteeringConfig : AxisConfig
 
 public sealed class BridgeConfig
 {
-    public const int CurrentVersion = 1;
+    /// <summary>2: default vJoy button map packs the 12 buttons real wheels have into vJoy 1..12.</summary>
+    public const int CurrentVersion = 2;
 
     public int Version { get; set; } = CurrentVersion;
 
@@ -90,17 +91,33 @@ public sealed class BridgeConfig
     /// <summary>Physical button name to an <see cref="XboxButton"/> name, or "None".</summary>
     public Dictionary<string, string> XboxButtons { get; set; } = DefaultXboxButtons();
 
+    /// <summary>
+    /// Every button a real wheel has lands in vJoy 1..12, so it works even when vJoy is set up with few buttons
+    /// (its default is 8; the 458 Spider has 12): face/menu buttons 1..6 (Menu, View, A, B, X, Y on the 458 Spider),
+    /// gear paddles 7..8, D-pad 9..12. Button7..16, which the 458 Spider never reports, follow at 13..22.
+    /// </summary>
     public static Dictionary<string, int> DefaultVJoyButtons()
     {
         var d = new Dictionary<string, int>();
-        // Button1..Button16 -> 1..16, then gear paddles and D-pad as extra buttons.
+        for (int i = 1; i <= 6; i++) d[$"Button{i}"] = i;
+        d["PreviousGear"] = 7;
+        d["NextGear"] = 8;
+        d["DPadUp"] = 9;
+        d["DPadDown"] = 10;
+        d["DPadLeft"] = 11;
+        d["DPadRight"] = 12;
+        for (int i = 7; i <= 16; i++) d[$"Button{i}"] = i + 6;
+        return d;
+    }
+
+    // The version 1 default (Button1..16 -> 1..16, paddles 17-18, D-pad 19-22). Paddles and D-pad were lost on a
+    // vJoy device with fewer than 22 buttons.
+    private static Dictionary<string, int> DefaultVJoyButtonsV1()
+    {
+        var d = new Dictionary<string, int>();
         for (int i = 1; i <= 16; i++) d[$"Button{i}"] = i;
-        d["PreviousGear"] = 17;
-        d["NextGear"] = 18;
-        d["DPadUp"] = 19;
-        d["DPadDown"] = 20;
-        d["DPadLeft"] = 21;
-        d["DPadRight"] = 22;
+        d["PreviousGear"] = 17; d["NextGear"] = 18;
+        d["DPadUp"] = 19; d["DPadDown"] = 20; d["DPadLeft"] = 21; d["DPadRight"] = 22;
         return d;
     }
 
@@ -136,6 +153,9 @@ public sealed class BridgeConfig
     /// <summary>Clamps everything into valid ranges and fills missing entries with defaults. Returns this.</summary>
     public BridgeConfig Sanitize()
     {
+        // Migration 1 -> 2: replace the old default button map, but only if the person never changed it.
+        if (Version < 2 && VJoyButtons != null && DefaultVJoyButtonsV1().All(kv => VJoyButtons.TryGetValue(kv.Key, out var v) && v == kv.Value))
+            VJoyButtons = DefaultVJoyButtons();
         Version = CurrentVersion;
         if (!Enum.IsDefined(Backend)) Backend = BackendKind.VJoy;
         VJoyDevice = Math.Clamp(VJoyDevice, 1, 16);

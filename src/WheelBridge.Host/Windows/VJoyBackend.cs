@@ -80,7 +80,11 @@ internal sealed class VJoyBackend : IOutputBackend
 
             _buttonCount = Native.GetVJDButtonNumber(_id);
             Native.ResetVJD(_id);
-            Description = $"vJoy device {deviceId} ({_buttonCount} buttons)" +
+            // Real wheels have up to 12 buttons, mapped to vJoy 1..12 by default; vJoy's own default is 8.
+            string fewButtons = _buttonCount < 12
+                ? $". Only {_buttonCount} buttons: some wheel buttons will do nothing. In 'Configure vJoy' set device {deviceId} to 32 buttons"
+                : "";
+            Description = $"vJoy device {deviceId} ({_buttonCount} buttons{fewButtons})" +
                           (missing.Count > 0 ? $"; optional axes not enabled: {string.Join(", ", missing)}" : "");
         }
         catch

@@ -51,7 +51,7 @@ Physical button names/bit order live in `PhysButtons.Names` and **must match the
 
 ```bash
 dotnet build WheelBridge.sln
-dotnet run --project tests/WheelBridge.Tests                                  # 34 tests, all should pass
+dotnet run --project tests/WheelBridge.Tests                                  # 36 tests, all should pass
 dotnet run --project src/WheelBridge.Host -- --simulate --dry-run --open      # full UI with a fake wheel, no hardware
 dotnet run --project src/WheelBridge.Host -- --probe --simulate --seconds 3   # probe output with a fake wheel
 WheelBridge.exe --devices --out devices.jsonl                                 # Windows: every controller WGI lists, any type
@@ -87,16 +87,16 @@ cmdlets instead, which have neither limit.)
 | Area | Status |
 |---|---|
 | Curves, mapper, config sanitising/round-trip, config store, engine (feeding, dedupe, hot config, backend swap, retry, neutral on unplug, shutdown) | **Tested** (unit tests) |
-| `LoopPacer`, `IntervalStats`, `Probe` (device/edge/change/rate/summary lines, unplug/replug, waiting readings) | **Tested** (unit tests, 34 in total) |
+| `LoopPacer`, `IntervalStats`, `Probe` (device/edge/change/rate/summary lines, unplug/replug, waiting readings) | **Tested** (unit tests, 36 in total) |
 | HTTP API, localhost/Origin/header guards, SSE stream, settings page (live bars, saving, flush on tab close, mobile layout) | **Tested** against a simulated wheel with a real browser (Playwright) |
 | `Windows/*.cs` compile | **Compiles in CI** against the real Windows SDK and Nefarius.ViGEm.Client 1.21.256: 0 errors, 0 warnings (first run 2026-12-01). Compiling proves the API names and signatures exist, not that they behave as assumed. |
 | Published `WheelBridge.exe` starts and runs `--probe` | CI smoke test on `windows-latest`, with the simulated wheel and with the real `RacingWheelSource` (no wheel attached there). |
 | `RacingWheelSource` (reads the wheel) | **Reads the real 458 Spider, but only as LocalSystem** (2026-12-02 SYSTEM probe: detected in 90 ms, ~170 reports/s). As the normal or elevated user it sees no wheel. Ranges, pedals and all 12 buttons measured (22:07 session); `PhysButtons.Names` bit order confirmed. |
-| `VJoyBackend` (P/Invoke into `vJoyInterface.dll`) | **Never run.** Signatures/enum values/axis usages are from memory of the vJoy SDK. |
+| `VJoyBackend` (P/Invoke into `vJoyInterface.dll`) | **Acquires vJoy device 1 from the LocalSystem service on the owner's PC** (2026-12-03, `backendOk`, "vJoy device 1 (8 buttons)"): the P/Invoke surface loads and works from session 0. Not yet confirmed: that games / `joy.cpl` in the user session see the axes move. The owner's vJoy had vJoy's default 8 buttons, hence the 12-button default map (config v2). |
 | `Xbox360Backend` (Nefarius.ViGEm.Client 1.21.256) | **Never run.** API names from memory. |
 | `TimerResolution` (1 ms timer + opt-out of Win11 timer throttling) | **Works on hardware** (via `--probe`, which enables it): windowless as LocalSystem the loop holds 250 / 500 / 1000 Hz with p99 4.5 / 2.1 / 1.0 ms. Not yet checked in the engine's own process. |
 | `scripts/probe-session.ps1` (guided session) | **Run on hardware** (2026-12-02 22:07, LocalSystem mode): all steps produced live data, report matches the raw files. Self-elevates; each probe is a temporary SYSTEM scheduled task. Self-test `-Simulate -NoPrompt` passes. |
-| Host / engine running as a LocalSystem service (`--install` / `--uninstall` / `--service`) | **Works on a CI Windows runner** (2026-12-03): installs to Program Files, runs as LocalSystem / auto start / restart on failure, serves the API with `hostMode: service`, config in `%ProgramData%\WheelBridge` locked to SYSTEM + Administrators (Users read-only, no inheritance), reinstall over the top and uninstall clean. **Not yet run on the owner's PC with the wheel.** |
+| Host / engine running as a LocalSystem service (`--install` / `--uninstall` / `--service`) | **Works on a CI Windows runner** (2026-12-03): installs to Program Files, runs as LocalSystem / auto start / restart on failure, serves the API with `hostMode: service`, config in `%ProgramData%\WheelBridge` locked to SYSTEM + Administrators (Users read-only, no inheritance), reinstall over the top and uninstall clean. **Works on the owner's PC with the wheel** (2026-12-03): status showed `hostMode: service`, wheel connected with live timestamps, engine at 250 Hz, vJoy backend OK. |
 | Engine holds neutral until the wheel's first report (`WheelState.Waiting`, ts 0) | **Tested** (unit test); the 458 Spider's behaviour is from the hardware facts |
 | Assetto Corsa / NoHesi actually seeing and driving with it | **Not tried.** |
 
@@ -278,7 +278,10 @@ deletes it and removes the Program Files copy; settings stay. Code: `Host/Window
 - **The wheel reports only on change.** At startup the reading is empty (`ts` 0) until a control moves.
 - The wheel reports a clutch axis (`HasClutch = true`) that stays 0 with the two-pedal set. Don't show "clutch detected"
   as if a pedal exists; consider showing it only once it has moved.
-- The rest position of the steering is a little left of 0 (-0.026..-0.056, differs per run), so calibration matters.
+- The rest position of the steering is a little left of 0 (-0.026..-0.056 in the probes, -0.088 seen through the service
+  on 2026-12-03; it differs every time the bungee re-centres), so calibration matters and a fixed trim cannot fully fix it.
+- vJoy's own default device has **8 buttons**. Config v2's default map puts all 12 real buttons in vJoy 1..12 and the
+  backend warns when the device has fewer than 12; tell users to set 32 anyway.
 
 ## Decisions already made by the owner
 
@@ -296,8 +299,8 @@ deletes it and removes the Program Files copy; settings stay. Code: `Host/Window
 Milestone 0 is done except the subjective latency check against Forza (do it once the bridge drives a game). Next is
 **Milestone 1** in [PLAN.md](PLAN.md), starting with:
 
-Done 2026-12-03: items 2 (service mode, verified in CI; needs the owner's PC test) and 3 (`Waiting`). Next on hardware:
-install vJoy, `WheelBridge.exe --install`, check the page shows the wheel moving and `joy.cpl` shows vJoy moving.
+Done 2026-12-03: items 2 (service mode, **works on the owner's PC with the wheel and vJoy**) and 3 (`Waiting`). Next on
+hardware: confirm in `joy.cpl` that vJoy's axes/buttons move in the user session, then Assetto Corsa (checklist step 7).
 
 1. **Get a build environment on the owner's PC:** install the .NET 8 SDK (ask the owner first), then
    `dotnet build WheelBridge.sln` and `dotnet run --project tests/WheelBridge.Tests` (32 tests).

@@ -75,12 +75,32 @@ Test("default vJoy button mapping", () =>
     var m = new Mapper(BridgeConfig.CreateDefault());
     var s = new WheelState { Buttons = 1u << Array.IndexOf(PhysButtons.Names, "Button1") };
     True(m.Map(s).VJoyButtons == 1u, "Button1 -> vJoy 1");
-    s.Buttons = 1u << Array.IndexOf(PhysButtons.Names, "Button16");
-    True(m.Map(s).VJoyButtons == 1u << 15, "Button16 -> vJoy 16");
+    s.Buttons = 1u << Array.IndexOf(PhysButtons.Names, "Button6");
+    True(m.Map(s).VJoyButtons == 1u << 5, "Button6 -> vJoy 6");
     s.Buttons = 1u << Array.IndexOf(PhysButtons.Names, "PreviousGear");
-    True(m.Map(s).VJoyButtons == 1u << 16, "PreviousGear -> vJoy 17");
+    True(m.Map(s).VJoyButtons == 1u << 6, "PreviousGear -> vJoy 7");
     s.Buttons = 1u << Array.IndexOf(PhysButtons.Names, "DPadRight");
-    True(m.Map(s).VJoyButtons == 1u << 21, "DPadRight -> vJoy 22");
+    True(m.Map(s).VJoyButtons == 1u << 11, "DPadRight -> vJoy 12");
+    s.Buttons = 1u << Array.IndexOf(PhysButtons.Names, "Button16");
+    True(m.Map(s).VJoyButtons == 1u << 21, "Button16 -> vJoy 22");
+});
+Test("the 458 Spider's 12 buttons all fit in vJoy 1..12, each on its own", () =>
+{
+    var d = BridgeConfig.DefaultVJoyButtons();
+    var real = new[] { "PreviousGear", "NextGear", "DPadUp", "DPadDown", "DPadLeft", "DPadRight", "Button1", "Button2", "Button3", "Button4", "Button5", "Button6" };
+    True(real.Select(n => d[n]).OrderBy(v => v).SequenceEqual(Enumerable.Range(1, 12)), "1..12, no gaps or repeats");
+    True(d.Values.Distinct().Count() == d.Count, "every default target is distinct");
+});
+Test("a version 1 config with the old default map is migrated; a customised one is kept", () =>
+{
+    var map = string.Join(",", Enumerable.Range(1, 16).Select(i => $"\"Button{i}\":{i}"));
+    var oldDefault = "{\"version\":1,\"vJoyButtons\":{" + map + ",\"PreviousGear\":17,\"NextGear\":18,\"DPadUp\":19,\"DPadDown\":20,\"DPadLeft\":21,\"DPadRight\":22}}";
+    var c = JsonSerializer.Deserialize<BridgeConfig>(oldDefault, Json.Options)!.Sanitize();
+    True(c.Version == BridgeConfig.CurrentVersion, "version bumped");
+    True(c.VJoyButtons["NextGear"] == 8 && c.VJoyButtons["DPadUp"] == 9, "old default replaced");
+    var custom = oldDefault.Replace("\"NextGear\":18", "\"NextGear\":3");
+    var k = JsonSerializer.Deserialize<BridgeConfig>(custom, Json.Options)!.Sanitize();
+    True(k.VJoyButtons["NextGear"] == 3 && k.VJoyButtons["DPadUp"] == 19, "customised map left alone");
 });
 Test("default Xbox button mapping", () =>
 {
