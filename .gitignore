@@ -6,3 +6,6 @@ dist/
 *.log
 *.bad
 *.tmp
+probe-session-*/
+probe-*.jsonl
+devices.jsonl

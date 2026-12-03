@@ -15,9 +15,10 @@ the wheel the way Microsoft's games do and re-publishes it as a virtual device t
 
 > **Status: early development, not ready for everyday use.**
 > The engine, calibration, button mapping and settings page are tested, and the Windows build compiles in CI.
-> The parts that touch real hardware (reading the wheel, vJoy output, ViGEm output) have **not yet been run with a
-> wheel plugged in**. That is the current milestone; see [PLAN.md](PLAN.md) for the roadmap and
-> [CLAUDE.md](CLAUDE.md) for exactly what has been verified.
+> Reading the 458 Spider **works on real hardware** (probed 2026-12-02), but only when WheelBridge runs under the
+> Windows **SYSTEM** account: on Windows 11 25H2 the wheel is invisible to normal user programs. Running as a SYSTEM
+> service is the next milestone, so **the steps below do not drive a wheel yet**. vJoy and ViGEm output have not been
+> run. See [PLAN.md](PLAN.md) for the roadmap and [CLAUDE.md](CLAUDE.md) for exactly what has been verified.
 
 ## Use it
 
@@ -68,7 +69,9 @@ Options: `--hz <n>` (30..1000, default 500), `--seconds <n>` (default: until Ctr
 
 **Guided session:** `scripts\probe-session.ps1` runs the probe through every measurement the project needs (centre,
 full lock both ways, each pedal floored, each button, input while a game has focus, timing). It asks for one action
-at a time, takes about 5 minutes, and writes a folder of probe files plus a `report.md` summary.
+at a time, takes about 5 minutes, and writes a folder of probe files plus a `report.md` summary. It asks for admin
+rights once: some wheels (the 458 Spider on Windows 11 25H2) are only visible to the SYSTEM account, so each probe runs
+as SYSTEM through a temporary scheduled task that is removed afterwards. Use `-AsUser` to probe as yourself instead.
 
 ### Report your wheel
 
@@ -88,9 +91,10 @@ only what the wheel reports.
 
 From [PLAN.md](PLAN.md):
 
-0. **Prove the hardware assumptions** *(in progress)*: probe the real wheel, record its ranges and button map, and
-   confirm input keeps arriving while a game has focus.
-1. **Rock-solid in Assetto Corsa / NoHesi:** vJoy setup checks, reconnect after unplug or sleep, a calibration wizard.
+0. **Prove the hardware assumptions** *(done 2026-12-02)*: the real wheel was probed, its ranges and button map
+   recorded, and the input path decided (read it from a SYSTEM-account service).
+1. **Rock-solid in Assetto Corsa / NoHesi** *(next)*: run as a SYSTEM service, vJoy setup checks, reconnect after
+   unplug or sleep, a calibration wizard.
 2. **Tray app:** status icon, start with Windows, notifications.
 3. **Any game:** per-game profiles that switch automatically when a game starts.
 4. **Public release:** installer, signed releases, docs and a compatible wheels table.

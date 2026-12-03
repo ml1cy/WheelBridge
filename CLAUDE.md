@@ -9,10 +9,17 @@ Context for Claude Code working in this repo. Read this first; it says what is r
 games ignore it. The **primary goal is Assetto Corsa on the NoHesi server**; "any game" is the stretch goal.
 
 Approach: read the wheel via `Windows.Gaming.Input.RacingWheel`, apply calibration + button mapping, and write the result
-to a virtual device: **vJoy** (DirectInput wheel, best for AC) or **ViGEm** (virtual Xbox 360 pad). A windowless background
-process hosts the engine and a localhost web UI for configuration.
+to a virtual device: **vJoy** (DirectInput wheel, best for AC) or **ViGEm** (virtual Xbox 360 pad). A localhost web UI
+configures it.
 
-Non-goals: writing a kernel driver (signing pain, no benefit); **force feedback** (the 458 Spider has no force-feedback motor; confirm what `WheelMotor` reports on first run).
+> **Key fact found on hardware (2026-12-02): on the owner's PC `RacingWheel.RacingWheels` lists the 458 Spider only to a
+> LocalSystem process.** As the logged-in user, even elevated, the list is empty (XInput, WinMM and raw HID show nothing
+> usable either). So the engine must run as a **LocalSystem Windows service** (as the old tool did), with the tray/UI in
+> the user session. Today the host is still a per-user windowless process: as is, it **cannot see the wheel** on this
+> PC. Changing that is the first job of Milestone 1. Details under "Hardware facts" → "How this was found".
+
+Non-goals: writing a kernel driver (signing pain, no benefit); **force feedback** (the 458 Spider has no force-feedback
+motor; confirmed on hardware: Windows exposes no `WheelMotor`).
 
 **The plan lives in [PLAN.md](PLAN.md)** (milestones, decisions, acceptance checks). Work through it in order.
 
@@ -38,7 +45,7 @@ Host/Program.cs: Kestrel on 127.0.0.1:5885  →  GET / (ui/index.html embedded),
 
 Physical button names/bit order live in `PhysButtons.Names` and **must match the bit order of
 `Windows.Gaming.Input.RacingWheelButtons`** (PreviousGear=bit0, NextGear, DPadUp/Down/Left/Right, Button1..Button16=bit6..21).
-That equivalence is assumed from the docs and is not yet confirmed on hardware.
+**Confirmed on the 458 Spider** (bits 0-11; see the button map under Hardware facts).
 
 ## Commands
 
@@ -47,6 +54,7 @@ dotnet build WheelBridge.sln
 dotnet run --project tests/WheelBridge.Tests                                  # 32 tests, all should pass
 dotnet run --project src/WheelBridge.Host -- --simulate --dry-run --open      # full UI with a fake wheel, no hardware
 dotnet run --project src/WheelBridge.Host -- --probe --simulate --seconds 3   # probe output with a fake wheel
+WheelBridge.exe --devices --out devices.jsonl                                 # Windows: every controller WGI lists, any type
 pwsh scripts/build.ps1                                                        # Windows: single-file dist/WheelBridge.exe
 ```
 
@@ -58,6 +66,21 @@ which works because nothing in the non-Windows build needs a package:
 `dotnet restore WheelBridge.sln --configfile scripts/nuget.offline.config && dotnet build WheelBridge.sln --no-restore -p:UseAppHost=false`.
 The Windows target cannot be built there.
 
+**On the owner's PC** (Windows 11 25H2, build 26200): only the .NET 6/8 *runtimes* are installed, **no SDK**, so nothing
+can be built there yet (`winget install Microsoft.DotNet.SDK.8` fixes it; ask first). The prebuilt `dist/WheelBridge.exe`
+(CI artifact, 2026-12-02 20:02) is what all hardware results below came from. PowerShell's execution policy blocks
+scripts, so run them as `powershell -NoProfile -ExecutionPolicy Bypass -File scripts\<name>.ps1`.
+
+Reading the real wheel needs LocalSystem. Without admin, Claude Code cannot do this itself; the owner runs, in an admin
+terminal (one-off task, deleted afterwards):
+
+```powershell
+schtasks /create /tn WBProbe /ru SYSTEM /sc once /st 23:59 /f /tr "C:\<repo>\dist\WheelBridge.exe --probe --seconds 5 --out C:\<repo>\probe-system.jsonl"; schtasks /run /tn WBProbe; Start-Sleep 10; schtasks /delete /tn WBProbe /f
+```
+
+(Replace `C:\<repo>` with the repo folder. `/tr` is limited to 261 characters and the path must have no spaces; `probe-session.ps1` uses the ScheduledTasks
+cmdlets instead, which have neither limit.)
+
 ## Verification status (be honest about this)
 
 | Area | Status |
@@ -67,15 +90,17 @@ The Windows target cannot be built there.
 | HTTP API, localhost/Origin/header guards, SSE stream, settings page (live bars, saving, flush on tab close, mobile layout) | **Tested** against a simulated wheel with a real browser (Playwright) |
 | `Windows/*.cs` compile | **Compiles in CI** against the real Windows SDK and Nefarius.ViGEm.Client 1.21.256: 0 errors, 0 warnings (first run 2026-12-01). Compiling proves the API names and signatures exist, not that they behave as assumed. |
 | Published `WheelBridge.exe` starts and runs `--probe` | CI smoke test on `windows-latest`, with the simulated wheel and with the real `RacingWheelSource` (no wheel attached there). |
-| `RacingWheelSource` (reads the wheel) | **Never run with a wheel.** Only constructed on a CI runner with no wheel attached. |
+| `RacingWheelSource` (reads the wheel) | **Reads the real 458 Spider, but only as LocalSystem** (2026-12-02 SYSTEM probe: detected in 90 ms, ~170 reports/s). As the normal or elevated user it sees no wheel. Ranges, pedals and all 12 buttons measured (22:07 session); `PhysButtons.Names` bit order confirmed. |
 | `VJoyBackend` (P/Invoke into `vJoyInterface.dll`) | **Never run.** Signatures/enum values/axis usages are from memory of the vJoy SDK. |
 | `Xbox360Backend` (Nefarius.ViGEm.Client 1.21.256) | **Never run.** API names from memory. |
-| `TimerResolution` (1 ms timer + opt-out of Win11 timer throttling) | **Never run.** |
+| `TimerResolution` (1 ms timer + opt-out of Win11 timer throttling) | **Works on hardware** (via `--probe`, which enables it): windowless as LocalSystem the loop holds 250 / 500 / 1000 Hz with p99 4.5 / 2.1 / 1.0 ms. Not yet checked in the engine's own process. |
+| `scripts/probe-session.ps1` (guided session) | **Run on hardware** (2026-12-02 22:07, LocalSystem mode): all steps produced live data, report matches the raw files. Self-elevates; each probe is a temporary SYSTEM scheduled task. Self-test `-Simulate -NoPrompt` passes. |
+| Host / engine running as a LocalSystem service | **Does not exist yet.** Required (see the key fact at the top); Milestone 1. |
 | Assetto Corsa / NoHesi actually seeing and driving with it | **Not tried.** |
 
 ## First-run checklist (needs a Windows machine with the wheel)
 
-**Fastest path:** `scripts/probe-session.ps1` covers steps 2, 3, 4 (probe part) and 6 in one guided run (~5 min,
+**Fastest path:** `scripts/probe-session.ps1` (self-elevates; probes run as LocalSystem via temporary scheduled tasks, because the wheel is invisible to user processes, see Hardware facts) covers steps 2, 3, 4 (probe part) and 6 in one guided run (~5 min,
 one physical action at a time). The owner can run it alone, with no Claude Code on the PC needed. It writes a folder
 of probe files plus `report.md` in the same shape as "Hardware facts" below. Read the raw `.jsonl` files too: the
 verdicts in the report are heuristics.
@@ -85,15 +110,20 @@ limit, then read the file. Ask the owner for **one physical action at a time**.
 
 1. ~~CI green on the `windows` job~~ (done 2026-12-01). Download the `WheelBridge-win-x64` artifact from the latest run, or
    build with `pwsh scripts/build.ps1`.
-2. **Identity:** `WheelBridge.exe --probe --seconds 5 --out probe-id.jsonl` with the wheel plugged in. The `device` line
+**Status 2026-12-02: steps 2, 3, 4 and 6 are done** (as LocalSystem; results under "Hardware facts"). Steps 5 and 7 need
+vJoy installed and a host that runs as LocalSystem. Any probe must run as LocalSystem on this PC, or it sees no wheel.
+When a hold step starts measuring *after* the owner is already holding still, it gets no data (the wheel only reports
+on change): start the probe first, then tell the owner to move.
+
+2. ~~**Identity:**~~ (done) `WheelBridge.exe --probe --seconds 5 --out probe-id.jsonl` with the wheel plugged in. The `device` line
    gives name, VID:PID, `hasClutch`, `hasHandbrake`, `hasForceFeedback`. Record them under "Hardware facts".
-3. **Ranges and buttons:** start a 60 s probe, then ask the owner, one at a time: centre the wheel and let go; turn fully
+3. ~~**Ranges and buttons:**~~ (done) start a 60 s probe, then ask the owner, one at a time: centre the wheel and let go; turn fully
    left and hold; fully right and hold; floor the throttle; floor the brake; then press every button once, slowly, in
    an order you dictate. Read `summary` for min/max, `press` lines for bit numbers. Any `bitN` name or a bit that does
    not match the button pressed means `PhysButtons.Names` is wrong: fix the table (and the JS `PHYS` list in
    `ui/index.html`). Also ask the owner the wheel's **lock-to-lock rotation in degrees** (Thrustmaster lists about 240° for the
    458 Spider; confirm it, because AC's steer lock must match it).
-4. **Background input:** start the probe *without* a console window (e.g. `Start-Process WheelBridge.exe -ArgumentList
+4. ~~**Background input:**~~ (done: yes, as LocalSystem; moot for a service, which has no focus) start the probe *without* a console window (e.g. `Start-Process WheelBridge.exe -ArgumentList
    '--probe','--seconds','40','--out','probe-bg.jsonl'`), then ask the owner to click into another window (ideally a
    game) and turn the wheel slowly for 30 s. If `reading` lines keep arriving and `rate.deviceUpdates` stays above 0
    while unfocused, background input works. If readings freeze when unfocused, this design needs a different input path
@@ -101,7 +131,7 @@ limit, then read the file. Ask the owner for **one physical action at a time**.
    assumption. Repeat it with the normal (non-probe) windowless build, because the engine's process differs.
 5. vJoy: with device 1 configured, does `joy.cpl` / vJoy Monitor show the axes and buttons move? Does the status box
    say "vJoy device 1 (32 buttons)"?
-6. **Timing:** probe at `--hz 250` and `--hz 1000` for 20 s each, windowless. `rate.loopHz` near the target and
+6. ~~**Timing:**~~ (done for the probe; repeat for the engine once it is a service) probe at `--hz 250` and `--hz 1000` for 20 s each, windowless. `rate.loopHz` near the target and
    `intervalP99Ms` close to the period mean the timer works; ~64 Hz means the Win11 timer opt-out in
    `TimerResolution.cs` is not working. `deviceUpdates` per second is the wheel's own report rate: polling faster than
    that gains nothing. Also check `engine: N Hz` on the settings page.
@@ -109,21 +139,82 @@ limit, then read the file. Ask the owner for **one physical action at a time**.
 
 ## Hardware facts
 
-Fill this in during Milestone 0 from probe output (keep the probe files' key numbers, not the files).
+Measured 2026-12-02 on the owner's PC (Windows 11 25H2, build 26200.9974), all as LocalSystem. The final session's raw data and
+report are in [`docs/hardware/458-spider-2026-12-02/`](docs/hardware/458-spider-2026-12-02/) (`raw-probes.tar.gz` holds
+`probe-session-20261202-220709/` and the first SYSTEM probe `probe-system.jsonl`). An earlier run (21:56) had empty
+hold steps because they started after the owner was already holding still; it was not kept.
 
 | Fact | Value | How measured |
 |---|---|---|
-| Windows display name | *unknown*. **First run (2026-12-03): `RacingWheel.RacingWheels` stayed empty for 5 s with the wheel plugged in.** Next: `--devices` shows whether Windows lists it as a gamepad, a raw controller, or not at all. | `device.name`, `--devices` |
-| VID:PID | *unknown* | `device.vidPid` |
-| HasClutch / HasHandbrake / WheelMotor | *unknown* | `device` line |
-| Steering at full left / centre / full right | *unknown* | `summary.steering`, `reading` at rest |
-| Throttle and brake released / floored, resting noise | *unknown* | `summary`, `reading` lines at rest |
-| Physical rotation, lock to lock | *unknown* (~240° per Thrustmaster's spec; confirm) | owner / manual |
-| Wheel report rate (fresh reports per second) | *unknown* | `rate.deviceUpdates` |
-| Loop jitter at 500 Hz (owner's PC, Windows 11 build 26200) | **500 Hz, p99 2.03 ms, max 2.52 ms, std ≤ 0.18 ms** (2026-12-03). The Win11 timer opt-out works. 250 / 1000 Hz not measured yet. | windowless probe, 5 s, no wheel seen |
-| Input keeps arriving with a game focused | *unknown* | step 4 above |
+| Windows display name | "Xbox One Game Controller" (not the model name) | `device.name`, SYSTEM probe 2026-12-02 |
+| VID:PID | `044F:B671` (Thrustmaster); PnP "Xbox Gaming Device", driver `dc1-controller.inf` (Microsoft, 10.0.26100.9818) plus an `IG_00` HID child | `Get-PnpDevice` and `device.vidPid` (2026-12-02) |
+| HasClutch / HasHandbrake / WheelMotor | **clutch = true but always 0** (the two-pedal set has no clutch; the axis exists, nothing drives it), handbrake = false, no WheelMotor | `device` line + every probe's `summary.clutch` |
+| Steering at full left / centre / full right | **-1 (-0.9998) / about -0.026..-0.056 at rest / +1** (full ±1 reached and saturates; the hands-off value differs per run, so centre trim / calibration matters) | 22:07 session: steer-left/right, rest; earlier rest probes |
+| Throttle and brake released / floored, resting noise | released = **exactly 0, no noise**; floored = **exactly 1.0** (both). Clutch 0 throughout | 22:07 session: throttle, brake, rest |
+| Physical rotation, lock to lock | **240°** (owner, matches Thrustmaster's spec) | owner |
+| Wheel report rate (fresh reports per second) | ~170-195/s at rest, ~210-250/s while turning. **Reports only on change**: a process that starts while the controls are held still gets an empty reading (`ts` 0, all zero) until something moves | `rate.deviceUpdates` |
+| Loop jitter at 250 / 1000 Hz (p99, max) | 250 Hz: p99 4.51 ms, max 4.52 ms. 500 Hz: p99 2.03-2.15 ms, max 2.5 ms. 1000 Hz: p99 1.005 ms, max 4.19 ms. First second of a probe can spike to ~13-15 ms | `rate` lines, SYSTEM probes |
+| Input keeps arriving with a game focused | **Yes** as LocalSystem (expected: a service has no focus) | background probe 21:59, 40 s |
 
-Button map (physical label on the wheel → bit → `PhysButtons.Names` entry): *not recorded yet*.
+Button map (physical label on the wheel → bit → `PhysButtons.Names` entry), 22:07 session, one press each, no unknown bits:
+
+| Label | Bit | Name | Default Xbox mapping (`Config.DefaultXboxButtons`) |
+|---|---|---|---|
+| Left paddle | 0 | PreviousGear | LeftShoulder |
+| Right paddle | 1 | NextGear | RightShoulder |
+| D-pad Up / Down / Left / Right | 2 / 3 / 4 / 5 | DPadUp / DPadDown / DPadLeft / DPadRight | same |
+| Menu | 6 | Button1 | Start |
+| View | 7 | Button2 | Back |
+| A | 8 | Button3 | A |
+| B | 9 | Button4 | B |
+| X | 10 | Button5 | X |
+| Y | 11 | Button6 | Y |
+
+The table in `PhysButtons.Names` and the JS `PHYS` list is **correct as is**, and the default Xbox mapping already matches
+the printed labels. Button7-16 never fire on this wheel. The Xbox (guide) button is not reported through
+`RacingWheelButtons` (Windows reserves it).
+
+**Milestone 0 status (2026-12-02):** hardware facts recorded, button table confirmed. **Input path decided: Windows.Gaming.Input
+`RacingWheel` read from a LocalSystem service** (the only context that sees this wheel here). Still open from Milestone 0:
+the subjective latency comparison against Forza. Follow-ups for Milestone 1: (1) run the engine as a LocalSystem service with
+the UI/tray in the user session; (2) treat a reading with `Timestamp == 0` as "no data yet" (hold neutral, don't count it
+as a fresh report), since the wheel only reports on change.
+
+### How this was found (2026-12-02 investigation, keep for the next person)
+
+**Symptom.** Two `probe-session.ps1` runs as the normal user reported `connected:false` throughout, while the wheel was
+plugged in, its PnP status OK and its Xbox-button LED lit. Loop timing itself was fine.
+
+**Answer.** Run the same probe as **LocalSystem** (one-off scheduled task): wheel found in 90 ms, live readings. The old
+tool (camren-m/XboxWheelCompatibility) ran as a LocalSystem service, which is why it always worked. Its shipped installer
+(`WheelCompatibilityInstaller.exe`, unpacked with 7-Zip, never run) contains the same code as its GitHub source: it only
+polls `RacingWheel.RacingWheels` + `GetCurrentReading()` and injects a gamepad with `InputInjector`. No raw HID, no
+VID/PID matching, no other trick. The owner confirms that tool still works on this PC (installed 2026-11-24, after the
+November updates).
+
+**Ruled out, with evidence (do not re-investigate):**
+
+| Theory | Test | Result |
+|---|---|---|
+| WheelBridge's detection code is wrong | PowerShell's own WinRT projection (`RacingWheel`, `Gamepad`, `RawGameController`, STA and MTA) as the user | Also empty, so not WheelBridge-specific |
+| `GameInputSvc` stopped (it serves XInput/WGI on 24H2+) | Started it as admin, replugged | No change. It is demand-start and normally stopped when idle |
+| `XboxGipSvc` stopped | Started it as admin, replugged (21:04) | No change |
+| Windows' controller input broken system-wide | Plugged in an Xbox Series pad (`045E:0B12`), **same `dc1-controller` driver** | Pad works for the user in XInput (slot 0), WGI Gamepad/RawGameController and WinMM |
+| November update KB5132061 / KB5132688 broke the wheel (the 11-11 update replaced `dc1-controller` with 10.0.26100.9818 and deleted the old package) | Owner: the old tool still works after it | **Not the cause** |
+| Missing admin rights | `--probe` from an elevated terminal | Still `connected:false`. Admin is not enough; it must be LocalSystem |
+| Read the wheel as raw HID instead | `HidP_GetCaps` on the wheel's `IG_00` child | Empty descriptor (usage 0x00, input report length 0). No HID data path. Probably normal for a wheel (wheels have no XInput mapping); it is **not** a sign that Windows can't see the wheel |
+| Legacy joystick API | `joyGetPosEx` ids 0-15 as the user | Nothing (the pad shows up there, the wheel never does) |
+
+**Device stack for reference:** `USB\VID_044F&PID_B671` → matched by the generic `USB\MS_COMP_XGIP10` →
+`dc1-controller` driver with `xboxgip` as upper filter (same as the Xbox pad). The wheel was first installed 2026-09-19.
+
+**Why only LocalSystem sees it** is not known. It is probably an access rule in the Xbox accessory stack for this device
+class. It does not matter for the design, but if a user-mode path is ever wanted, the GameInput API is the next thing to try.
+
+**Second gotcha (probe-session, 21:56 run):** the wheel only sends a report when something changes. A process that starts
+while every control is still gets one empty reading (`ts` 0, all axes 0) and nothing else. The hold steps of that run
+started after the owner was already holding still, so they recorded only zeros. `probe-session.ps1` now starts
+measuring first, then says GO, and ignores `ts` 0 readings. The engine needs the same rule (Milestone 1).
 
 ## Conventions
 
@@ -162,6 +253,14 @@ Button map (physical label on the wheel → bit → `PhysButtons.Names` entry): 
 - Microsoft games (Forza etc.) already read the real wheel. Running a virtual device at the same time can cause
   **double input** there, so the default profile for those games is bridge Off.
 
+- **The 458 Spider is visible only to LocalSystem** on the owner's PC (see Hardware facts). Any tool, probe or test that
+  reads the real wheel must run as LocalSystem, or it silently sees "no wheel". Other Xbox wheels on other PCs may behave
+  the same, so the public release must ship the service, not a per-user app.
+- **The wheel reports only on change.** At startup the reading is empty (`ts` 0) until a control moves.
+- The wheel reports a clutch axis (`HasClutch = true`) that stays 0 with the two-pedal set. Don't show "clutch detected"
+  as if a pedal exists; consider showing it only once it has moved.
+- The rest position of the steering is a little left of 0 (-0.026..-0.056, differs per run), so calibration matters.
+
 ## Decisions already made by the owner
 
 - Wheel: Xbox One **458 Spider** + its pedals. Primary game: Assetto Corsa / NoHesi.
@@ -175,4 +274,20 @@ Button map (physical label on the wheel → bit → `PhysButtons.Names` entry): 
 
 ## Next steps
 
-See [PLAN.md](PLAN.md). Start at Milestone 0; do not skip the hardware probe.
+Milestone 0 is done except the subjective latency check against Forza (do it once the bridge drives a game). Next is
+**Milestone 1** in [PLAN.md](PLAN.md), starting with:
+
+1. **Get a build environment on the owner's PC:** install the .NET 8 SDK (ask the owner first), then
+   `dotnet build WheelBridge.sln` and `dotnet run --project tests/WheelBridge.Tests` (32 tests).
+2. **Run the engine as a LocalSystem service.** Proposed split: a Windows service (LocalSystem, auto start) hosting
+   `RacingWheelSource` → `BridgeEngine` → vJoy/ViGEm and the existing localhost HTTP API/UI on 127.0.0.1:5885; the
+   existing per-user exe becomes the tray/launcher that opens the page and shows status from `/api/status`. Keep the HTTP
+   guards exactly as they are (a SYSTEM process controlling input devices is a juicier target). Config moves from
+   `%AppData%` (per user) to `%ProgramData%\WheelBridge`. Check that vJoy feeding and ViGEm work from session 0 (both are
+   kernel-level, so expected yes, but unverified). This also reshapes Milestone 2 (tray = separate user-session process).
+3. **Treat `Timestamp == 0` as "no data yet"** in `RacingWheelSource`/`BridgeEngine`: hold neutral output and don't count
+   it as a fresh report. Add a unit test with a fake source that starts with ts 0.
+4. **Default calibration from the measured facts:** 240° lock to lock (tell the user AC's steer lock = 240), centre trim
+   for the ~-0.03..-0.06 rest offset (the calibration wizard should capture it per wheel). Pedals need no deadzone at rest
+   (exactly 0) and reach exactly 1.0.
+5. Then vJoy (checklist step 5) and Assetto Corsa (step 7).
