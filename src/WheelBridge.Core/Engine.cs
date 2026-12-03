@@ -19,6 +19,8 @@ public sealed class EngineStatus
     public OutputState Out { get; set; }
     public string ConfigPath { get; set; } = "";
     public string SaveError { get; set; } = "";
+    /// <summary>"service" (LocalSystem Windows service) or "user" (started by the person).</summary>
+    public string HostMode { get; set; } = "user";
 }
 
 /// <summary>
@@ -47,6 +49,9 @@ public sealed class BridgeEngine : IDisposable
     private BackendKind _backendKind;
     private double _hz;
     private string _saveError = "";
+
+    /// <summary>Shown in the status: how the host runs ("service" or "user").</summary>
+    public string HostMode { get; init; } = "user";
 
     /// <summary>How long to wait before retrying a backend that failed to open.</summary>
     public TimeSpan RetryDelay { get; set; } = TimeSpan.FromSeconds(2);
@@ -114,6 +119,7 @@ public sealed class BridgeEngine : IDisposable
                 Out = _out,
                 ConfigPath = _store?.Path ?? "",
                 SaveError = _saveError,
+                HostMode = HostMode,
             };
         }
     }

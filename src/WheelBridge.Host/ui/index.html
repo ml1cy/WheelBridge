@@ -195,6 +195,7 @@
     <span id="saved">Loading…</span>
     <button id="reset">Reset to defaults</button>
     <span>Settings file: <code id="cfgPath"></code></span>
+    <span id="hostMode"></span>
   </footer>
 </div>
 
@@ -231,6 +232,7 @@ const AXES = [
 let cfg = null;
 let status = null;
 let saveTimer = null;
+const moved = { clutch: false, handbrake: false };
 const $ = id => document.getElementById(id);
 
 // ---------- calibration maths (mirrors WheelBridge.Core.Curves) ----------
@@ -390,7 +392,10 @@ function render() {
   const s = status; if (!s) return;
   const dev = s.device;
   $('wheelChip').querySelector('.dot').className = 'dot ' + (s.wheelConnected ? 'ok' : 'warn');
-  $('wheelText').textContent = s.wheelConnected ? (dev && dev.name || 'Wheel connected') : 'No wheel detected';
+  $('wheelText').textContent = !s.wheelConnected ? 'No wheel detected'
+    : s.waitingForInput ? `${dev && dev.name || 'Wheel'}: move any control to start`
+    : (dev && dev.name || 'Wheel connected');
+  if (s.wheelConnected && s.waitingForInput) $('wheelChip').querySelector('.dot').className = 'dot warn';
   const hex = n => n.toString(16).toUpperCase().padStart(4, '0');
   $('wheelIds').textContent = s.wheelConnected && dev && (dev.vendorId || dev.productId) ? `VID ${hex(dev.vendorId)} · PID ${hex(dev.productId)}` : '';
   $('ffbNote').textContent = s.wheelConnected && dev ? (dev.hasForceFeedback ? 'Windows reports a force-feedback motor on this wheel (not used yet).' : 'Windows reports no force-feedback motor on this wheel.') : '';
@@ -402,6 +407,7 @@ function render() {
   $('backendMsg').textContent = s.backendMessage;
   $('hz').textContent = s.running ? `engine: ${s.loopHz.toFixed(0)} Hz` : 'engine stopped';
   $('cfgPath').textContent = s.configPath || '(not saved)';
+  $('hostMode').textContent = s.hostMode === 'service' ? 'Running as a Windows service' : 'Running as your user';
   if (s.saveError) { $('saved').textContent = 'Could not write settings file: ' + s.saveError; $('saved').classList.add('err'); }
 
   const r = s.raw, o = s.out;
@@ -410,9 +416,15 @@ function render() {
     setBar('bar' + id, r[k], o[k], bi);
     $('val' + id).textContent = bi ? `${(r[k] * 100).toFixed(0)}% → ${(o[k] * 100).toFixed(0)}%` : `${pct(r[k])} → ${pct(o[k])}`;
   }
+  // Some wheels report a clutch axis that nothing drives (the 458 Spider's two-pedal set), so only call it a
+  // pedal once it has actually moved.
   for (const k of ['clutch', 'handbrake']) {
+    if (s.wheelConnected && !s.waitingForInput && r[k] > 0.02) moved[k] = true;
     const has = k === 'clutch' ? r.hasClutch : r.hasHandbrake;
-    const note = $('note-' + k); if (note) note.textContent = s.wheelConnected && !has ? '(this wheel does not have one)' : '';
+    const note = $('note-' + k); if (!note) continue;
+    note.textContent = !s.wheelConnected ? ''
+      : !has ? '(this wheel does not have one)'
+      : moved[k] ? '' : '(reported by the wheel, but it has not moved yet; maybe no pedal is attached)';
   }
   for (let i = 0; i < PHYS.length; i++) {
     const on = (r.buttons >>> i & 1) === 1;

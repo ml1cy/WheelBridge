@@ -16,7 +16,17 @@ internal sealed class Options
     public int ProbeHz { get; private set; } = 500;
     public double ProbeSeconds { get; private set; }
     public string? ProbeOut { get; private set; }
+    public bool Service { get; private set; }
+    public bool Install { get; private set; }
+    public bool Uninstall { get; private set; }
+    /// <summary>No message boxes and no browser (for scripts and CI).</summary>
+    public bool Quiet { get; private set; }
     public string Url => $"http://127.0.0.1:{Port}/";
+
+    /// <summary>Where settings and the log live: per machine for the service, per user otherwise.</summary>
+    public string DataDir => Service
+        ? Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.CommonApplicationData), "WheelBridge")
+        : Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData), "WheelBridge");
 
     public const string HelpText = """
         WheelBridge - make an Xbox-only racing wheel work in any PC game.
@@ -27,6 +37,16 @@ internal sealed class Options
           --simulate      use a fake wheel (sweeps its axes) instead of real hardware
           --dry-run       do not create any virtual device (preview only)
           --help          show this text
+
+        Windows service (needed for wheels that only the SYSTEM account can see, like the 458 Spider on
+        Windows 11; asks for admin rights):
+          --install       copy WheelBridge to Program Files, run it as a service that starts with Windows,
+                          and open the settings page. Run it again to update to a newer exe.
+          --uninstall     stop and remove the service (settings in %ProgramData%\WheelBridge are kept)
+          --quiet         with --install / --uninstall: no message boxes, no browser
+          --service       (used by the service itself; not for running by hand)
+
+        Started without options while the service is running, it just opens the settings page.
 
         Hardware probe (prints what the wheel reports as JSON lines, then exits; no settings page,
         no virtual device, safe to run while WheelBridge is running):
@@ -57,6 +77,10 @@ internal sealed class Options
                     o.ConfigPath = args[++i]; break;
                 case "--probe": o.Probe = true; break;
                 case "--devices": o.Devices = true; break;
+                case "--service": o.Service = true; break;
+                case "--install": o.Install = true; break;
+                case "--uninstall": o.Uninstall = true; break;
+                case "--quiet": o.Quiet = true; break;
                 case "--hz" when i + 1 < args.Length && int.TryParse(args[i + 1], out var hz):
                     o.ProbeHz = Math.Clamp(hz, 30, 1000); i++; break;
                 case "--seconds" when i + 1 < args.Length && double.TryParse(args[i + 1], System.Globalization.NumberStyles.Float, System.Globalization.CultureInfo.InvariantCulture, out var sec):
@@ -74,11 +98,12 @@ internal static class Log
     private static string? _path;
     private static readonly object L = new();
 
-    public static void Init()
+    public static string? FilePath => _path;
+
+    public static void Init(string dir)
     {
         try
         {
-            var dir = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData), "WheelBridge");
             Directory.CreateDirectory(dir);
             _path = Path.Combine(dir, "wheelbridge.log");
             // Keep the log from growing without bound.
@@ -124,14 +149,50 @@ internal static class Platform
 #endif
     };
 
+    /// <summary>
+    /// One engine per machine: the service (session 0) and a per-user copy must not both drive the virtual device,
+    /// so the lock is Global. A mutex the service created may be unopenable for a normal user; that also means
+    /// "already running".
+    /// </summary>
     public static IDisposable? TryAcquireSingleInstance()
     {
         if (!OperatingSystem.IsWindows()) return new NoopDisposable();
-        var m = new Mutex(initiallyOwned: true, name: @"Local\WheelBridge.Host", out bool created);
-        if (created) return m;
-        m.Dispose();
-        return null;
+        try
+        {
+            var m = new Mutex(initiallyOwned: true, name: @"Global\WheelBridge.Host", out bool created);
+            if (created) return m;
+            m.Dispose();
+            return null;
+        }
+        catch (UnauthorizedAccessException) { return null; }
     }
+
+    /// <summary>True when a WheelBridge (usually the service) already answers on this URL.</summary>
+    public static bool InstanceAnswers(string baseUrl, int timeoutMs = 1500)
+    {
+        try
+        {
+            using var http = new HttpClient(new HttpClientHandler { UseProxy = false }) { Timeout = TimeSpan.FromMilliseconds(timeoutMs) };
+            var body = http.GetStringAsync(baseUrl + "api/status").GetAwaiter().GetResult();
+            return body.Contains("\"backendMessage\"", StringComparison.Ordinal);
+        }
+        catch { return false; }
+    }
+
+    /// <summary>Shows a message to the person: console if there is one, a message box otherwise. Always logged.</summary>
+    public static void Tell(string message, bool error, bool quiet)
+    {
+        Log.Info(message);
+#if WB_WINDOWS
+        if (quiet || Console.IsOutputRedirected) return;
+        try { MessageBoxW(IntPtr.Zero, message, "WheelBridge", error ? 0x10u : 0x40u); } catch { }
+#endif
+    }
+
+#if WB_WINDOWS
+    [System.Runtime.InteropServices.DllImport("user32.dll", CharSet = System.Runtime.InteropServices.CharSet.Unicode)]
+    private static extern int MessageBoxW(IntPtr hWnd, string text, string caption, uint type);
+#endif
 
     public static IDisposable BeginHighResolutionTimer()
     {

@@ -44,6 +44,38 @@ jobs:
           $p = Start-Process -FilePath dist\WheelBridge.exe -ArgumentList '--devices','--out','devices.jsonl' -Wait -PassThru
           Get-Content devices.jsonl
           if ($p.ExitCode -ne 0 -or -not (Select-String -Path devices.jsonl -Pattern '"type":"done"' -Quiet)) { throw '--devices failed' }
+      # Install the real LocalSystem service, check it serves the API as a service with a locked-down data folder,
+      # that the exe it runs is the Program Files copy, then uninstall. The runner is an administrator.
+      - name: Service install / uninstall
+        shell: pwsh
+        run: |
+          $p = Start-Process -FilePath dist\WheelBridge.exe -ArgumentList '--install','--quiet' -Wait -PassThru
+          $log = "$env:ProgramData\WheelBridge\wheelbridge.log"
+          if (Test-Path $log) { Get-Content $log }
+          if ($p.ExitCode -ne 0) { throw "--install exited with $($p.ExitCode)" }
+          $svc = Get-CimInstance Win32_Service -Filter "Name='WheelBridge'"
+          $svc | Format-List Name, State, StartMode, StartName, PathName
+          if ($svc.State -ne 'Running' -or $svc.StartMode -ne 'Auto' -or $svc.StartName -ne 'LocalSystem') { throw 'service not running as LocalSystem/auto' }
+          if ($svc.PathName -notlike "*Program Files\WheelBridge\WheelBridge.exe*--service*") { throw "unexpected binary path: $($svc.PathName)" }
+          $status = Invoke-RestMethod http://127.0.0.1:5885/api/status
+          "hostMode=$($status.hostMode) configPath=$($status.configPath) backend=$($status.backendMessage)"
+          if ($status.hostMode -ne 'service') { throw 'API is not served by the service' }
+          if ($status.configPath -notlike "$env:ProgramData*") { throw 'service config is not under ProgramData' }
+          $acl = Get-Acl "$env:ProgramData\WheelBridge"
+          $acl.Access | Format-Table IdentityReference, FileSystemRights, IsInherited -AutoSize
+          if (-not $acl.AreAccessRulesProtected) { throw 'data folder still inherits permissions' }
+          $usersWrite = $acl.Access | Where-Object { $_.IdentityReference -match 'Users$' -and ($_.FileSystemRights -band [Security.AccessControl.FileSystemRights]::Write) }
+          if ($usersWrite) { throw 'Users can write the data folder' }
+          # A second start by the user just opens the page (the service answers), it must not start a second engine.
+          $p2 = Start-Process -FilePath dist\WheelBridge.exe -ArgumentList '--quiet' -Wait -PassThru
+          if ($p2.ExitCode -ne 0) { throw "user launcher exited with $($p2.ExitCode)" }
+          # Reinstall over the top (the update path), then remove.
+          $p = Start-Process -FilePath dist\WheelBridge.exe -ArgumentList '--install','--quiet' -Wait -PassThru
+          if ($p.ExitCode -ne 0) { throw "re-install exited with $($p.ExitCode)" }
+          $p = Start-Process -FilePath dist\WheelBridge.exe -ArgumentList '--uninstall','--quiet' -Wait -PassThru
+          if ($p.ExitCode -ne 0) { throw "--uninstall exited with $($p.ExitCode)" }
+          if (Get-Service WheelBridge -ErrorAction SilentlyContinue) { throw 'service still registered' }
+          if (Test-Path "$env:ProgramFiles\WheelBridge") { throw 'Program Files copy not removed' }
       # The guided hardware session must run end to end in Windows PowerShell 5.1 (what most owners have).
       - name: Smoke test (guided probe session, simulated)
         shell: powershell

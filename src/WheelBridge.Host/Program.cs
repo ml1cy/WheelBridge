@@ -16,8 +16,44 @@ if (opts.Help)
 if (opts.Probe) return RunProbe(opts);
 if (opts.Devices) return RunDevices(opts);
 
-Log.Init();
-Log.Info($"WheelBridge starting (simulate={opts.Simulate}, dry-run={opts.DryRun}, port={opts.Port})");
+if (opts.Install || opts.Uninstall)
+{
+    Log.Init(opts.DataDir);
+#if WB_WINDOWS
+    return opts.Install ? ServiceSetup.Install(opts, args) : ServiceSetup.Uninstall(opts, args);
+#else
+    Console.Error.WriteLine("--install and --uninstall need Windows.");
+    return 2;
+#endif
+}
+
+// Started by the person (not as the service): if the service, or another copy, already serves the page, just open it.
+if (!opts.Service && Platform.InstanceAnswers(opts.Url))
+{
+    if (!opts.Quiet) Platform.OpenBrowser(opts.Url);
+    return 0;
+}
+#if WB_WINDOWS
+if (!opts.Service && !opts.Simulate && ServiceSetup.Status() is { } svc)
+{
+    Log.Init(opts.DataDir);
+    Platform.Tell(
+        $"The WheelBridge service is installed but not running ({svc}). Start it from Windows Services, " +
+        "or run WheelBridge.exe --install again to repair it.", true, opts.Quiet);
+    return 1;
+}
+#endif
+
+#if WB_WINDOWS
+// The service runs as SYSTEM: make sure nobody else can edit its settings or log.
+if (opts.Service)
+{
+    try { ServiceSetup.SecureDataDir(opts.DataDir); }
+    catch (Exception ex) { Log.Init(opts.DataDir); Log.Info("Could not secure the data folder: " + ex.Message); }
+}
+#endif
+Log.Init(opts.DataDir);
+Log.Info($"WheelBridge starting (service={opts.Service}, simulate={opts.Simulate}, dry-run={opts.DryRun}, port={opts.Port})");
 
 // Only one engine per user session: two would fight over the same virtual device.
 using var singleInstance = Platform.TryAcquireSingleInstance();
@@ -30,14 +66,24 @@ if (singleInstance == null)
 
 using var timer = Platform.BeginHighResolutionTimer();
 
-var store = new ConfigStore(opts.ConfigPath ?? ConfigStore.DefaultPath);
+var store = new ConfigStore(opts.ConfigPath ?? Path.Combine(opts.DataDir, "config.json"));
 var config = store.Load();
 using var source = Platform.CreateSource(opts.Simulate);
-using var engine = new BridgeEngine(source, Platform.CreateBackendFactory(opts.DryRun), store, config);
+using var engine = new BridgeEngine(source, Platform.CreateBackendFactory(opts.DryRun), store, config)
+{
+    HostMode = opts.Service ? "service" : "user",
+};
 engine.Start();
 
-var builder = WebApplication.CreateSlimBuilder();
+var builder = WebApplication.CreateSlimBuilder(new WebApplicationOptions
+{
+    Args = Array.Empty<string>(),
+    ContentRootPath = AppContext.BaseDirectory, // a service starts in System32
+});
 builder.Logging.ClearProviders();
+#if WB_WINDOWS
+if (opts.Service) builder.Services.AddWindowsService(o => o.ServiceName = ServiceSetup.Name);
+#endif
 builder.WebHost.UseUrls(opts.Url);
 var app = builder.Build();
 
@@ -127,7 +173,7 @@ app.MapGet("/api/stream", async ctx =>
 app.Lifetime.ApplicationStarted.Register(() =>
 {
     Log.Info($"Open {opts.Url} to configure the wheel.");
-    if (opts.Open) Platform.OpenBrowser(opts.Url);
+    if (opts.Open && !opts.Service) Platform.OpenBrowser(opts.Url); // a service has no desktop to open it on
 });
 
 try
